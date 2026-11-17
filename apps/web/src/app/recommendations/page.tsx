@@ -23,6 +23,7 @@ import {
   ThumbsDown,
   Hash,
   Share2,
+  Users,
 } from 'lucide-react';
 import { api } from '@/lib/api';
 
@@ -38,6 +39,7 @@ const AVAILABLE_LANGUAGES = [
 export default function RecommendationsPage() {
   const { user, isLoaded } = useUser();
   const [handle, setHandle] = useState<string>('');
+  const [availableAccounts, setAvailableAccounts] = useState<string[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [recsData, setRecsData] = useState<any>(null);
   const [selectedLanguage, setSelectedLanguage] = useState<string>('English');
@@ -47,29 +49,55 @@ export default function RecommendationsPage() {
   const [cardStyles, setCardStyles] = useState<Record<string, 'primary' | 'story' | 'punchy' | 'value'>>({});
   const [feedbackState, setFeedbackState] = useState<Record<string, 'liked' | 'disliked'>>({});
 
-  // Load user handle and generate recommendations
+  // Load accounts and resolve handle on mount
   useEffect(() => {
-    if (!isLoaded || !user) return;
+    // 1. Fetch available accounts for switcher
+    api.getAccounts()
+      .then((res) => {
+        const raw = res?.accounts || res || [];
+        const handles: string[] = raw
+          .map((a: any) => (typeof a === 'string' ? a : a.handle || a.username || ''))
+          .filter(Boolean);
+        const unique = Array.from(new Set(handles));
+        setAvailableAccounts(unique);
+      })
+      .catch(() => {});
 
-    const resolveHandle = async () => {
-      let resolved = '';
-      try {
-        const userProfile = await api.getUserProfile(user.id).catch(() => null);
-        if (userProfile?.profile?.handle) {
-          resolved = userProfile.profile.handle;
-        } else {
-          resolved = localStorage.getItem(`ee_handle_${user.id}`) || 'cristiano';
-        }
-      } catch {
-        resolved = 'cristiano';
+    // 2. Resolve handle with priority: URL ?handle= -> active localStorage -> user profile -> default
+    let resolved = '';
+    const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const qHandle = urlParams?.get('handle');
+
+    if (qHandle) {
+      resolved = qHandle.toLowerCase().replace(/^@/, '').trim();
+    } else {
+      const activeStored = typeof window !== 'undefined' ? localStorage.getItem('ee_active_handle') : null;
+      if (activeStored) {
+        resolved = activeStored;
+      } else if (user?.id) {
+        resolved = localStorage.getItem(`ee_handle_${user.id}`) || '';
       }
+    }
 
-      setHandle(resolved);
-      fetchRecommendations(resolved, selectedLanguage, false);
-    };
+    if (!resolved) {
+      resolved = 'bryanbaker_';
+    }
 
-    resolveHandle();
+    setHandle(resolved);
+    fetchRecommendations(resolved, selectedLanguage, false);
   }, [isLoaded, user]);
+
+  const handleAccountSwitch = (newHandle: string) => {
+    const clean = newHandle.toLowerCase().replace(/^@/, '').trim();
+    if (!clean || clean === handle) return;
+    setHandle(clean);
+    if (typeof window !== 'undefined') {
+      window.history.pushState({}, '', `?handle=${encodeURIComponent(clean)}`);
+      localStorage.setItem('ee_active_handle', clean);
+      if (user?.id) localStorage.setItem(`ee_handle_${user.id}`, clean);
+    }
+    fetchRecommendations(clean, selectedLanguage, false);
+  };
 
   const fetchRecommendations = async (targetHandle: string, lang?: string, forceRefresh: boolean = false) => {
     setLoading(true);
@@ -164,11 +192,26 @@ export default function RecommendationsPage() {
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
-          {handle && (
-            <div className="flex items-center gap-1.5 bg-[#f0f4ee] border border-[#d8e0d5] px-3 py-1.5 rounded-full text-xs font-semibold text-[#20372d]">
-              <span>@{handle}</span>
-            </div>
-          )}
+          {/* Creator Account Switcher */}
+          <div className="flex items-center gap-1.5 bg-[#f0f4ee] border border-[#d8e0d5] px-2.5 py-1 rounded-lg text-xs font-semibold text-[#20372d]">
+            <Users className="w-3.5 h-3.5 text-[#285a49]" />
+            <select
+              value={handle}
+              onChange={(e) => handleAccountSwitch(e.target.value)}
+              disabled={loading}
+              className="bg-transparent text-xs font-semibold text-[#1b3026] focus:outline-none cursor-pointer pr-1"
+            >
+              {availableAccounts.length > 0 ? (
+                availableAccounts.map((acc) => (
+                  <option key={acc} value={acc}>
+                    @{acc}
+                  </option>
+                ))
+              ) : (
+                <option value={handle}>@{handle}</option>
+              )}
+            </select>
+          </div>
 
           {/* Language Selector Dropdown */}
           <div className="flex items-center gap-1.5 bg-[#f0f4ee] border border-[#d8e0d5] px-2.5 py-1 rounded-lg text-xs font-semibold text-[#20372d]">
@@ -269,6 +312,26 @@ export default function RecommendationsPage() {
               </div>
             </div>
           </div>
+
+          {/* Niche & Content Pillars Banner */}
+          {recsData?.content_pillars && recsData.content_pillars.length > 0 && (
+            <div className="flex items-center gap-2 flex-wrap text-xs text-[#55635a] bg-white p-3.5 rounded-xl border border-[#e3e8e1] shadow-xs">
+              <span className="font-bold text-[#1b3026] flex items-center gap-1.5 shrink-0">
+                <Compass className="w-3.5 h-3.5 text-[#285a49]" />
+                Analyzed Content Pillars for @{handle}:
+              </span>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {recsData.content_pillars.map((pillar: string, pIdx: number) => (
+                  <span
+                    key={pIdx}
+                    className="bg-[#f0f4ee] text-[#20372d] border border-[#d8e0d5] px-2.5 py-0.5 rounded-full font-medium"
+                  >
+                    {pillar}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Live Google Trends Real-Time Ticker */}
           {recsData?.live_trend_signals && recsData.live_trend_signals.length > 0 && (
