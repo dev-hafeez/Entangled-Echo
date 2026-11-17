@@ -19,17 +19,33 @@ import {
   Compass,
   Lightbulb,
   Calendar,
+  ThumbsUp,
+  ThumbsDown,
+  Hash,
+  Share2,
 } from 'lucide-react';
 import { api } from '@/lib/api';
+
+const AVAILABLE_LANGUAGES = [
+  { id: 'English', label: 'English' },
+  { id: 'Roman Urdu / Hindi', label: 'Roman Urdu / Hindi' },
+  { id: 'Urdu', label: 'Urdu (اردو)' },
+  { id: 'Hindi', label: 'Hindi (हिंदी)' },
+  { id: 'Spanish', label: 'Spanish (Español)' },
+  { id: 'Portuguese', label: 'Portuguese (Português)' },
+];
 
 export default function RecommendationsPage() {
   const { user, isLoaded } = useUser();
   const [handle, setHandle] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
   const [recsData, setRecsData] = useState<any>(null);
+  const [selectedLanguage, setSelectedLanguage] = useState<string>('English');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [expandedRec, setExpandedRec] = useState<string>('rec_1');
   const [activeTab, setActiveTab] = useState<'all' | 'reels' | 'carousels' | 'posts'>('all');
+  const [cardStyles, setCardStyles] = useState<Record<string, 'primary' | 'story' | 'punchy' | 'value'>>({});
+  const [feedbackState, setFeedbackState] = useState<Record<string, 'liked' | 'disliked'>>({});
 
   // Load user handle and generate recommendations
   useEffect(() => {
@@ -49,17 +65,21 @@ export default function RecommendationsPage() {
       }
 
       setHandle(resolved);
-      fetchRecommendations(resolved);
+      fetchRecommendations(resolved, selectedLanguage, false);
     };
 
     resolveHandle();
   }, [isLoaded, user]);
 
-  const fetchRecommendations = async (targetHandle: string) => {
+  const fetchRecommendations = async (targetHandle: string, lang?: string, forceRefresh: boolean = false) => {
     setLoading(true);
+    const useLang = lang || selectedLanguage || 'English';
     try {
-      const data = await api.generateRecommendations(targetHandle);
+      const data = await api.generateRecommendations(targetHandle, 'instagram', useLang, forceRefresh);
       setRecsData(data);
+      if (data?.language_preference) {
+        setSelectedLanguage(data.language_preference);
+      }
     } catch (err) {
       console.error('Failed to load recommendations:', err);
     } finally {
@@ -67,10 +87,41 @@ export default function RecommendationsPage() {
     }
   };
 
+  const handleLanguageChange = (newLang: string) => {
+    setSelectedLanguage(newLang);
+    if (handle) {
+      fetchRecommendations(handle, newLang, true);
+    }
+  };
+
   const handleCopy = (text: string, id: string) => {
     navigator.clipboard.writeText(text);
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  const handleFeedback = async (rec: any, accepted: boolean) => {
+    const recId = rec.id;
+    setFeedbackState((prev) => ({
+      ...prev,
+      [recId]: accepted ? 'liked' : 'disliked',
+    }));
+
+    try {
+      await fetch('/api/recommendations/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          handle,
+          recommendationId: recId,
+          accepted,
+          mediaType: rec.recommended_format,
+          topic: rec.trend_topic,
+        }),
+      });
+    } catch (e) {
+      console.warn('Feedback submission error:', e);
+    }
   };
 
   const formatIcon = (fmt: string) => {
@@ -101,7 +152,7 @@ export default function RecommendationsPage() {
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-[#285a49] bg-[#eef6eb] px-2.5 py-1 rounded-full border border-[#cbe2c5] flex items-center gap-1.5">
               <Flame className="w-3.5 h-3.5 text-[#285a49]" />
-              Live Trends & Algorithmic Blueprint
+              Live Trends &amp; Niche Blueprint
             </span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1b3026] mt-2 tracking-tight">
@@ -118,13 +169,31 @@ export default function RecommendationsPage() {
               <span>@{handle}</span>
             </div>
           )}
+
+          {/* Language Selector Dropdown */}
+          <div className="flex items-center gap-1.5 bg-[#f0f4ee] border border-[#d8e0d5] px-2.5 py-1 rounded-lg text-xs font-semibold text-[#20372d]">
+            <Globe className="w-3.5 h-3.5 text-[#285a49]" />
+            <select
+              value={selectedLanguage}
+              onChange={(e) => handleLanguageChange(e.target.value)}
+              disabled={loading}
+              className="bg-transparent text-xs font-semibold text-[#1b3026] focus:outline-none cursor-pointer pr-1"
+            >
+              {AVAILABLE_LANGUAGES.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <button
-            onClick={() => handle && fetchRecommendations(handle)}
+            onClick={() => handle && fetchRecommendations(handle, selectedLanguage, true)}
             disabled={loading}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#20372d] border border-[#20372d] hover:bg-white hover:text-[#20372d] hover:border-[#20372d] rounded-lg transition-colors shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49]"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>Refresh Trends</span>
+            <span>Regenerate</span>
           </button>
           <Link
             href="/dashboard"
@@ -140,10 +209,10 @@ export default function RecommendationsPage() {
           <div className="w-10 h-10 border-4 border-[#e3e8e1] border-t-[#20372d] rounded-full animate-spin" />
           <div className="text-center space-y-1">
             <p className="text-sm font-semibold text-[#1b3026]">
-              Ingesting live search trends and correlating with your niche profile...
+              Synthesizing live Google search trends with your {recsData?.user_niche || 'niche'} voice...
             </p>
             <p className="text-xs text-[#748379]">
-              Cross-referencing Google Trends, optimal slot windows, and format lifts
+              Drafting personalized captions, hook lines, and production blueprints in {selectedLanguage}
             </p>
           </div>
         </div>
@@ -195,7 +264,7 @@ export default function RecommendationsPage() {
               <div className="space-y-0.5">
                 <span className="text-xs text-[#748379] font-medium">Target Language</span>
                 <div className="text-sm font-bold text-[#1b3026] leading-tight">
-                  {recsData?.language_preference || 'English'}
+                  {selectedLanguage}
                 </div>
               </div>
             </div>
@@ -280,7 +349,7 @@ export default function RecommendationsPage() {
             </div>
 
             <div className="text-xs text-[#748379] font-medium hidden sm:block">
-              Matched against Live Search Trends
+              Matched against Live Search Trends in {selectedLanguage}
             </div>
           </div>
 
@@ -288,6 +357,20 @@ export default function RecommendationsPage() {
           <div className="space-y-6">
             {filteredRecs.map((rec: any, idx: number) => {
               const isExpanded = expandedRec === rec.id;
+              const currentStyle = cardStyles[rec.id] || 'primary';
+
+              // Determine current caption based on active variation tab
+              let displayCaption = rec.caption_draft || '';
+              if (currentStyle === 'story' && rec.caption_variations?.story_style) {
+                displayCaption = rec.caption_variations.story_style;
+              } else if (currentStyle === 'punchy' && rec.caption_variations?.punchy_style) {
+                displayCaption = rec.caption_variations.punchy_style;
+              } else if (currentStyle === 'value' && rec.caption_variations?.value_style) {
+                displayCaption = rec.caption_variations.value_style;
+              }
+
+              const allTags = Array.isArray(rec.suggested_hashtags) ? rec.suggested_hashtags.join(' ') : '';
+
               return (
                 <div
                   key={rec.id || idx}
@@ -317,9 +400,11 @@ export default function RecommendationsPage() {
                           </span>
                         )}
                       </div>
+
                       <h3 className="text-xl font-bold text-[#1b3026] tracking-tight">
                         {rec.title}
                       </h3>
+
                       {rec.trend_news_context && (
                         <div className="text-xs text-[#55635a] bg-white border border-[#e3e8e1] rounded-lg px-3 py-1.5 flex items-center gap-2 max-w-3xl shadow-xs">
                           <Globe className="w-3.5 h-3.5 text-[#285a49] shrink-0" />
@@ -327,17 +412,46 @@ export default function RecommendationsPage() {
                           <span className="truncate">{rec.trend_news_context}</span>
                         </div>
                       )}
-                      <p className="text-xs text-[#55635a] leading-relaxed max-w-3xl">
-                        {rec.rationale}
-                      </p>
+
+                      {/* Synergy explanation: Why this trend connects to the creator's niche */}
+                      <div className="p-3 bg-[#f7f9f6] border border-[#e3e8e1] rounded-xl text-xs text-[#374e43] leading-relaxed max-w-3xl">
+                        <span className="font-bold text-[#1b3026]">Niche Synergy: </span>
+                        <span>{rec.synergy_explanation || rec.rationale}</span>
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {/* FR-24 Accept / Reject Feedback */}
+                      <div className="flex items-center gap-1 bg-[#f0f4ee] border border-[#d8e0d5] rounded-lg p-1">
+                        <button
+                          onClick={() => handleFeedback(rec, true)}
+                          title="Like this recommendation style"
+                          className={`p-1.5 rounded transition-colors ${
+                            feedbackState[rec.id] === 'liked'
+                              ? 'bg-[#285a49] text-white'
+                              : 'text-[#55635a] hover:text-[#1b3026] hover:bg-white'
+                          }`}
+                        >
+                          <ThumbsUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => handleFeedback(rec, false)}
+                          title="Dislike / Downrank this style"
+                          className={`p-1.5 rounded transition-colors ${
+                            feedbackState[rec.id] === 'disliked'
+                              ? 'bg-rose-600 text-white'
+                              : 'text-[#55635a] hover:text-[#1b3026] hover:bg-white'
+                          }`}
+                        >
+                          <ThumbsDown className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
                       <button
                         onClick={() => setExpandedRec(isExpanded ? '' : rec.id)}
                         className="px-3.5 py-2 text-xs font-semibold text-white bg-[#20372d] border border-[#20372d] hover:bg-white hover:text-[#20372d] hover:border-[#20372d] rounded-lg transition-colors shadow-sm flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49]"
                       >
-                        <span>{isExpanded ? 'Collapse Blueprint' : 'View Creation Guide'}</span>
+                        <span>{isExpanded ? 'Collapse Blueprint' : 'Creation Blueprint'}</span>
                         <ChevronRight className={`w-3.5 h-3.5 transition-transform ${isExpanded ? 'rotate-90' : ''}`} />
                       </button>
                     </div>
@@ -354,7 +468,7 @@ export default function RecommendationsPage() {
                         <span>{rec.recommended_format}</span>
                       </div>
                       <p className="text-xs text-[#748379]">
-                        Higher retention & algorithmic discovery
+                        Higher retention &amp; algorithmic discovery
                       </p>
                     </div>
 
@@ -385,16 +499,81 @@ export default function RecommendationsPage() {
                     </div>
                   </div>
 
-                  {/* Caption & Hashtag Draft Box */}
-                  <div className="p-6 space-y-4">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-[#1b3026] uppercase tracking-wider flex items-center gap-1.5">
-                        <Sparkles className="w-4 h-4 text-[#285a49]" />
-                        Generated Caption Draft ({recsData?.language_preference || 'English'})
+                  {/* Hook Lines for Video/Reels Overlays */}
+                  {Array.isArray(rec.hook_lines) && rec.hook_lines.length > 0 && (
+                    <div className="px-6 py-4 bg-[#f8faf7] border-b border-[#e3e8e1] space-y-2">
+                      <span className="text-[11px] font-bold text-[#285a49] uppercase tracking-wider flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5" />
+                        Video On-Screen Hook Ideas (First 3 Seconds)
                       </span>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                        {rec.hook_lines.map((hook: string, hIdx: number) => (
+                          <div
+                            key={hIdx}
+                            onClick={() => handleCopy(hook, `hook_${rec.id}_${hIdx}`)}
+                            className="p-2.5 rounded-lg bg-white border border-[#d8e0d5] text-xs font-semibold text-[#1b3026] flex items-center justify-between gap-2 cursor-pointer hover:border-[#285a49] hover:bg-[#f0f4ee] transition-colors"
+                          >
+                            <span className="truncate">"{hook}"</span>
+                            <span className="text-[10px] font-mono text-[#285a49] shrink-0">
+                              {copiedId === `hook_${rec.id}_${hIdx}` ? 'Copied!' : 'Click to copy'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Caption Variations & Interactive Draft Box */}
+                  <div className="p-6 space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      {/* Caption Style Switcher Tabs */}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-xs font-bold text-[#1b3026] mr-1">Caption Style:</span>
+                        <button
+                          onClick={() => setCardStyles((prev) => ({ ...prev, [rec.id]: 'primary' }))}
+                          className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
+                            currentStyle === 'primary'
+                              ? 'bg-[#20372d] text-white'
+                              : 'bg-[#f0f4ee] text-[#55635a] hover:text-[#1b3026]'
+                          }`}
+                        >
+                          Complete Post
+                        </button>
+                        <button
+                          onClick={() => setCardStyles((prev) => ({ ...prev, [rec.id]: 'story' }))}
+                          className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
+                            currentStyle === 'story'
+                              ? 'bg-[#20372d] text-white'
+                              : 'bg-[#f0f4ee] text-[#55635a] hover:text-[#1b3026]'
+                          }`}
+                        >
+                          Story / Personal
+                        </button>
+                        <button
+                          onClick={() => setCardStyles((prev) => ({ ...prev, [rec.id]: 'punchy' }))}
+                          className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
+                            currentStyle === 'punchy'
+                              ? 'bg-[#20372d] text-white'
+                              : 'bg-[#f0f4ee] text-[#55635a] hover:text-[#1b3026]'
+                          }`}
+                        >
+                          Short &amp; Punchy
+                        </button>
+                        <button
+                          onClick={() => setCardStyles((prev) => ({ ...prev, [rec.id]: 'value' }))}
+                          className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
+                            currentStyle === 'value'
+                              ? 'bg-[#20372d] text-white'
+                              : 'bg-[#f0f4ee] text-[#55635a] hover:text-[#1b3026]'
+                          }`}
+                        >
+                          Value Breakdown
+                        </button>
+                      </div>
+
                       <button
-                        onClick={() => handleCopy(rec.caption_draft, `cap_${rec.id}`)}
-                        className="text-xs font-semibold text-[#285a49] hover:text-[#1b3026] flex items-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49] rounded px-1.5 py-0.5"
+                        onClick={() => handleCopy(displayCaption, `cap_${rec.id}`)}
+                        className="text-xs font-semibold text-[#285a49] hover:text-[#1b3026] flex items-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49] rounded px-2 py-1 bg-[#f0f4ee] border border-[#d8e0d5] self-start sm:self-auto"
                       >
                         {copiedId === `cap_${rec.id}` ? (
                           <>
@@ -410,21 +589,37 @@ export default function RecommendationsPage() {
                       </button>
                     </div>
 
-                    <div className="p-4 rounded-xl bg-[#f0f4ee] border border-[#e3e8e1] text-sm text-[#1b3026] leading-relaxed font-normal">
-                      {rec.caption_draft}
+                    <div className="p-4 rounded-xl bg-[#f0f4ee] border border-[#e3e8e1] text-sm text-[#1b3026] leading-relaxed font-normal whitespace-pre-line">
+                      {displayCaption}
                     </div>
 
-                    {/* Hashtags */}
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <span className="text-xs font-medium text-[#748379]">Suggested Tags:</span>
-                      {rec.suggested_hashtags?.map((tag: string, tIdx: number) => (
-                        <span
-                          key={tIdx}
-                          className="text-xs font-mono font-medium px-2.5 py-0.5 rounded-md bg-[#f0f4ee] text-[#20372d] border border-[#d8e0d5]"
-                        >
-                          {tag}
+                    {/* Hashtags Section */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 border-t border-[#f0f4ee]">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-semibold text-[#748379] flex items-center gap-1">
+                          <Hash className="w-3 h-3 text-[#285a49]" />
+                          Hashtags:
                         </span>
-                      ))}
+                        {rec.suggested_hashtags?.map((tag: string, tIdx: number) => (
+                          <span
+                            key={tIdx}
+                            onClick={() => handleCopy(tag, `tag_${rec.id}_${tIdx}`)}
+                            title="Click to copy hashtag"
+                            className="text-xs font-mono font-medium px-2 py-0.5 rounded-md bg-[#f0f4ee] text-[#20372d] border border-[#d8e0d5] cursor-pointer hover:bg-white transition-colors"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+
+                      {allTags && (
+                        <button
+                          onClick={() => handleCopy(allTags, `tags_all_${rec.id}`)}
+                          className="text-[11px] font-semibold text-[#285a49] hover:text-[#1b3026] shrink-0"
+                        >
+                          {copiedId === `tags_all_${rec.id}` ? 'All Tags Copied!' : 'Copy All Tags'}
+                        </button>
+                      )}
                     </div>
                   </div>
 

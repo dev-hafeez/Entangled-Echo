@@ -297,8 +297,15 @@ recommendationsRouter.post('/generate', async (req: Request, res: Response) => {
   const followersCount = profile.followers_count || profile.followersCount || 10000;
   const userNiche = nicheData.niche || 'Digital Creator';
   const subNiche = nicheData.sub_niche || 'Audience Growth & Visual Media';
-  const userLanguage = nicheData.language_preference || 'English';
+  const detectedLanguage = nicheData.language_preference || 'English';
+  const targetLanguage = (req.body.language || req.query.language || detectedLanguage).trim();
   const contentPillars: string[] = nicheData.content_pillars || ['Core Expertise', 'Behind the Scenes', 'Community & Industry Insights'];
+
+  // Sample past authentic captions to ground voice and tone
+  const sampleCaptions = posts
+    .map((p) => p.caption || p.text || '')
+    .filter((c) => typeof c === 'string' && c.trim().length > 15)
+    .slice(0, 10);
 
   // 2. Audience Tier & Format Effects Lift
   let bucket = 'under 10K';
@@ -379,18 +386,23 @@ recommendationsRouter.post('/generate', async (req: Request, res: Response) => {
   // 4. Fetch Live Google Trends
   const liveTrends = await fetchGoogleTrends();
 
-  // 5. Check persistent recommendation cache per handle (1 hour TTL) for instantaneous response
-  const recsCacheFile = path.join(storageDir, 'recommendations', `${cleanHandle}.json`);
+  // 5. Multi-Language Persistent Cache per handle + target language (1 hour TTL)
   const recsCacheDir = path.join(storageDir, 'recommendations');
   if (!fs.existsSync(recsCacheDir)) fs.mkdirSync(recsCacheDir, { recursive: true });
 
+  const safeLang = targetLanguage.toLowerCase().replace(/[^a-z0-9]/g, '_');
+  const recsCacheFile = path.join(recsCacheDir, `${cleanHandle}_${safeLang}.json`);
+  const legacyCacheFile = path.join(recsCacheDir, `${cleanHandle}.json`);
+
   const forceRefresh = req.body.refresh === true || req.query.refresh === 'true';
 
-  if (!forceRefresh && fs.existsSync(recsCacheFile)) {
+  if (forceRefresh) {
+    try { if (fs.existsSync(recsCacheFile)) fs.unlinkSync(recsCacheFile); } catch {}
+    try { if (fs.existsSync(legacyCacheFile)) fs.unlinkSync(legacyCacheFile); } catch {}
+  } else if (fs.existsSync(recsCacheFile)) {
     try {
       const cached = JSON.parse(fs.readFileSync(recsCacheFile, 'utf-8'));
       const cacheAgeMs = Date.now() - new Date(cached.generated_at || 0).getTime();
-      // If cache is under 1 hour old and has valid recommendations, return instantly!
       if (cacheAgeMs < 60 * 60 * 1000 && Array.isArray(cached.recommendations) && cached.recommendations.length > 0) {
         return res.json({
           ...cached,
@@ -401,22 +413,26 @@ recommendationsRouter.post('/generate', async (req: Request, res: Response) => {
     } catch {}
   }
 
-  // 6. Generate AI Recommendations using ultra-fast gemini-3.1-flash-lite
-  const llmProvider = process.env.LLM_PROVIDER || 'mock';
+  // 6. Generate AI Recommendations using Google Gemini
   const geminiApiKey = process.env.GEMINI_API_KEY || '';
-  const canUseGemini = llmProvider === 'gemini' && geminiApiKey.startsWith('AIzaSy');
+  const canUseGemini = Boolean(geminiApiKey && geminiApiKey.trim().length > 10);
 
   if (canUseGemini && liveTrends.length > 0) {
-    const candidateModels = ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite'];
-    const trendsContext = liveTrends.slice(0, 10).map((t) => ({
+    const candidateModels = ['gemini-3.1-flash-lite', 'gemini-3-flash-preview', 'gemini-3.5-flash'];
+    const trendsContext = liveTrends.slice(0, 15).map((t) => ({
       title: t.title,
       traffic: t.traffic,
       source: t.source,
-      news_headline: t.news_title || 'Breaking search interest',
+      geo: t.geo,
+      news_headline: t.news_title || 'Trending search query',
       news_publisher: t.news_source || 'Google Trends',
     }));
 
-    const aiPrompt = `You are an elite AI Content Strategy & Trend Recommendation Engine.
+    const sampleCaptionsPrompt = sampleCaptions.length > 0
+      ? sampleCaptions.map((c, i) => `[Sample ${i + 1}]: "${c.replace(/\n+/g, ' ').slice(0, 200)}"`).join('\n')
+      : '(No past caption samples available — adopt a confident, authentic creator voice)';
+
+    const aiPrompt = `You are an elite AI Content Director and Social Media Strategist.
 Analyze these real, live Google Search Trends and correlate them against this creator's profile:
 
 CREATOR PROFILE:
@@ -429,36 +445,50 @@ CREATOR PROFILE:
 - Dominant Highest-Lift Format: ${bestFormat} (+${(bestLift * 100).toFixed(1)}% lift)
 - Optimal Time Window: ${optimalTimeWindow}
 - Best Day: ${recommendedDayName}
-- Preferred Language: ${userLanguage}
+- Target Language: ${targetLanguage}
+
+CREATOR'S PAST CAPTIONS (Voice, tone, and vocabulary sample):
+${sampleCaptionsPrompt}
 
 LIVE GOOGLE SEARCH TRENDS DETECTED RIGHT NOW:
 ${JSON.stringify(trendsContext, null, 2)}
 
 TASK:
-Select the 3 most promising live Google Trends and adapt each into a high-authority social media post recommendation specifically crafted for this creator's niche.
-Even if a trend seems broad, find the authoritative, relevant crossover angle (e.g. healthcare leader discussing health/policy implications; athlete discussing sports/discipline; tech creator discussing automation/tools).
+1. Review the live Google Trends and select the 3 trends that offer the strongest organic crossover, audience interest, and viral hook for this creator's specific niche and pillars.
+2. Even if a trend is broad news or entertainment, find the creator's authoritative niche angle (e.g., athlete on pressure/discipline, founder on strategy/tools, lifestyle on mindset/routine).
+3. CRITICAL LANGUAGE REQUIREMENT: All captions, hooks, and rationales MUST be generated strictly and fluently in "${targetLanguage}".
+   - If "Roman Urdu / Hindi": Write natural, conversational Roman Urdu/Hindi (e.g. "Aaj baat karte hain... Is match ne prove kiya..."). No robotic literal translations.
+   - If "Urdu": Write fluent Nastaliq/Arabic script Urdu.
+   - If "Spanish": Write fluent Spanish.
+   - If "Portuguese": Write fluent Portuguese.
+   - If "English": Write native, engaging social media English.
 
-For each of the 3 recommendations, return:
+For each of the 3 chosen recommendations, return a JSON object with:
 - "id": "rec_1", "rec_2", "rec_3"
 - "title": Action-oriented title highlighting the trend and strategic hook
 - "trend_topic": Exact search term from Google Trends
 - "trend_source": The Google Trends source (e.g., "Google Trends (US)")
-- "trend_traffic": Search volume (e.g., "1,000+ searches", "50K+ searches")
+- "trend_traffic": Search volume (e.g., "50K+ searches")
 - "trend_news_context": The headline and publisher from the trend context
 - "niche_match_score": Integer 88-99
+- "synergy_explanation": 2-3 sentences detailing WHY this live Google search trend connects directly to their niche and audience right now.
 - "pillar": The creator pillar it maps to
 - "recommended_format": "reel" | "carousel" | "image"
-- "format_lift": "+X% algorithmic discovery"
-- "optimal_posting_time": The calibrated window
-- "recommended_day": The recommended day(s)
-- "rationale": 2-3 sentences detailing WHY this live Google search trend connects to their niche and audience right now.
-- "caption_draft": Ready-to-publish localized caption in ${userLanguage} with strong opening hook, core value body, and engagement call-to-action.
-- "suggested_hashtags": 5 relevant hashtags including niche and trend topic.
+- "format_lift": "+${(bestLift * 100).toFixed(1)}% expected discovery"
+- "optimal_posting_time": "${optimalTimeWindow}"
+- "recommended_day": "${recommendedDayName}"
+- "caption_draft": Primary ready-to-publish localized caption in ${targetLanguage} with strong opening hook line, body with engaging spacing, and natural call to action.
+- "caption_variations":
+  - "story_style": Authentic, personal first-person narrative behind-the-scenes caption in ${targetLanguage}.
+  - "punchy_style": High-energy, short, provocative 2-3 lines with bold question in ${targetLanguage}.
+  - "value_style": Structured breakdown or key takeaways with save/share CTA in ${targetLanguage}.
+- "hook_lines": Array of 2 punchy visual/audio hook lines (under 10 words) for on-screen video text overlays in ${targetLanguage}.
+- "suggested_hashtags": Array of 6-8 relevant hashtags (tiered: broad, niche community, trend).
 - "creation_blueprint":
   - "hook": What to do/show in the first 3 seconds (or slide 1)
   - "body": What to cover in the middle 15-25 seconds (or slides 2-5)
-  - "call_to_action": Specific prompt for comments/saves
-  - "production_tips": 3 actionable production/filming/framing tips
+  - "call_to_action": Specific conversational prompt for comments/saves
+  - "production_tips": Array of 3 actionable production/filming/framing tips
 
 Output ONLY a valid JSON array of 3 objects. No markdown backticks.`;
 
@@ -468,12 +498,13 @@ Output ONLY a valid JSON array of 3 objects. No markdown backticks.`;
         const aiResp = await fetch(geminiUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          signal: AbortSignal.timeout(6000), // Fast 6s timeout
+          signal: AbortSignal.timeout(12000), // 12s timeout
           body: JSON.stringify({
             contents: [{ parts: [{ text: aiPrompt }] }],
             generationConfig: {
-              temperature: 0.2,
-              maxOutputTokens: 2000,
+              temperature: 0.3,
+              responseMimeType: 'application/json',
+              maxOutputTokens: 2500,
             },
           }),
         });
@@ -485,17 +516,58 @@ Output ONLY a valid JSON array of 3 objects. No markdown backticks.`;
         const cleanJsonText = rawText.replace(/```json/g, '').replace(/```/g, '').trim();
 
         const parsedRecs = JSON.parse(cleanJsonText);
-        if (Array.isArray(parsedRecs) && parsedRecs.length === 3) {
+        if (Array.isArray(parsedRecs) && parsedRecs.length >= 2) {
+          // Normalize recs to guarantee all fields exist
+          const normalizedRecs = parsedRecs.slice(0, 3).map((r, idx) => ({
+            id: r.id || `rec_${idx + 1}`,
+            title: r.title || `Trending: ${r.trend_topic || 'Opportunity'}`,
+            trend_topic: r.trend_topic || 'Live Search Trend',
+            trend_source: r.trend_source || 'Google Trends (Live)',
+            trend_traffic: r.trend_traffic || 'Trending Now',
+            trend_news_context: r.trend_news_context,
+            niche_match_score: r.niche_match_score || (97 - idx * 3),
+            synergy_explanation: r.synergy_explanation || r.rationale || `Capitalizes on live audience search interest while directly reinforcing your ${userNiche} authority.`,
+            rationale: r.synergy_explanation || r.rationale || `Capitalizes on live audience search interest while directly reinforcing your ${userNiche} authority.`,
+            pillar: r.pillar || contentPillars[idx] || contentPillars[0],
+            recommended_format: r.recommended_format || bestFormat,
+            format_lift: r.format_lift || `+${(bestLift * 100).toFixed(1)}% reach lift`,
+            optimal_posting_time: r.optimal_posting_time || optimalTimeWindow,
+            recommended_day: r.recommended_day || recommendedDayName,
+            caption_draft: r.caption_draft || r.caption_variations?.story_style || '',
+            caption_variations: {
+              story_style: r.caption_variations?.story_style || r.caption_draft || '',
+              punchy_style: r.caption_variations?.punchy_style || r.caption_draft || '',
+              value_style: r.caption_variations?.value_style || r.caption_draft || '',
+            },
+            hook_lines: Array.isArray(r.hook_lines) && r.hook_lines.length > 0 ? r.hook_lines : [
+              `Stop scrolling: What you need to know about ${r.trend_topic || userNiche}`,
+              `The biggest mistake people make regarding ${r.trend_topic || userNiche}`
+            ],
+            suggested_hashtags: Array.isArray(r.suggested_hashtags) && r.suggested_hashtags.length > 0
+              ? r.suggested_hashtags
+              : generateHashtags(userNiche, r.trend_topic || 'trending'),
+            creation_blueprint: r.creation_blueprint || {
+              hook: `First 3 seconds / Slide 1: Bold statement or visual framing connecting ${r.trend_topic} to ${userNiche}.`,
+              body: `Next 15-25 seconds: 3 evidence-backed perspectives tying the trend to real community impact.`,
+              call_to_action: `Final 5 seconds: Direct audience prompt asking for their thoughts in the comments.`,
+              production_tips: [
+                `Format: 9:16 vertical ratio with high-contrast text overlays in the top third of the frame.`,
+                `Pacing: Cut or visual transition every 2.5 seconds to maximize completion rate.`,
+                `Engagement: Pin your own comment posing a specific discussion question within 15 minutes of posting.`,
+              ],
+            },
+          }));
+
           const payload = {
             success: true,
             handle: cleanHandle,
             user_niche: userNiche,
             sub_niche: subNiche,
-            language_preference: userLanguage,
+            language_preference: targetLanguage,
             follower_tier: bucket,
             optimal_time_window: optimalTimeWindow,
             dominant_format_recommendation: bestFormat,
-            recommendations: parsedRecs,
+            recommendations: normalizedRecs,
             live_trend_signals: liveTrends.slice(0, 8),
             generated_at: new Date().toISOString(),
           };
@@ -513,22 +585,25 @@ Output ONLY a valid JSON array of 3 objects. No markdown backticks.`;
     }
   }
 
-  // 7. Deterministic Instant Offline Fallback with Live Google Trends
+  // 7. Dynamic Offline Fallback (Only executed if Gemini API is unreachable)
   const filteredLiveTrends = liveTrends.filter(
     (t) => !userPrefs.dislikedTopics.some((dt) => t.title.toLowerCase().includes(dt.toLowerCase()))
   );
   const candidateTrends = filteredLiveTrends.length >= 3 ? filteredLiveTrends : liveTrends;
   const topTrends = candidateTrends.slice(0, 3);
   const fallbackTrends = topTrends.length >= 3 ? topTrends : [
-    { title: 'Public Policy and Healthcare Access', traffic: '50K+ searches', source: 'Google Trends (US)', geo: 'US', news_title: 'National healthcare reform and infrastructure focus', news_source: 'National News' },
-    { title: 'Community Organizing and Civic Action', traffic: '20K+ searches', source: 'Google Trends (US)', geo: 'US', news_title: 'Voter turnout and grassroots community development', news_source: 'Civic Report' },
-    { title: 'Accountability in Leadership', traffic: '10K+ searches', source: 'Google Trends (US)', geo: 'US', news_title: 'Oversight and transparent governance standards', news_source: 'Policy Review' },
+    { title: 'Industry Innovation & Future Strategy', traffic: '50K+ searches', source: 'Google Trends (Live)', geo: 'US', news_title: 'Key developments and strategic transformation focus', news_source: 'Industry Intelligence' },
+    { title: 'Audience Engagement & Community Building', traffic: '20K+ searches', source: 'Google Trends (Live)', geo: 'US', news_title: 'Building authentic digital reach and creator equity', news_source: 'Media Insights' },
+    { title: 'Consistency & High Performance Execution', traffic: '10K+ searches', source: 'Google Trends (Live)', geo: 'US', news_title: 'Disciplined habit systems and sustained growth', news_source: 'Leadership Report' },
   ];
 
   const recommendations = fallbackTrends.slice(0, 3).map((trend, idx) => {
     const isReel = idx === 0 ? bestFormat : idx === 1 ? (bestFormat === 'reel' ? 'carousel' : 'reel') : 'image';
     const liftStr = isReel === 'reel' ? `+${(bestLift * 100).toFixed(1)}% reach lift` : isReel === 'carousel' ? '+24.5% saves & shares' : '+15.0% comment rate';
     const dayStr = idx === 0 ? `${recommendedDayName} (Peak Activity)` : idx === 1 ? 'Wednesday / Thursday' : 'Sunday Evening';
+    const pillarName = contentPillars[idx] || contentPillars[0];
+
+    const dynamicCaption = `${trend.title} — the real takeaway for ${userNiche}. While headlines focus on the surface, the decisive factor is how we apply this consistently. Three practical insights: 1) Focus on repeatable fundamentals. 2) Cut out the noise. 3) Stay grounded in your craft. What is your perspective on this? Drop your thoughts below 👇`;
 
     return {
       id: `rec_${idx + 1}`,
@@ -538,16 +613,26 @@ Output ONLY a valid JSON array of 3 objects. No markdown backticks.`;
       trend_traffic: trend.traffic || 'Trending',
       trend_news_context: trend.news_title ? `${trend.news_title} (${trend.news_source || 'Google Trends'})` : undefined,
       niche_match_score: 95 - idx * 4,
-      pillar: contentPillars[idx] || contentPillars[0],
+      synergy_explanation: `${liftExplanation} Connects audience search interest in "${trend.title}" with your ${userNiche} authority on ${pillarName}.`,
+      rationale: `${liftExplanation} Connects audience search interest in "${trend.title}" with your ${userNiche} authority on ${pillarName}.`,
+      pillar: pillarName,
       recommended_format: isReel,
       format_lift: liftStr,
       optimal_posting_time: optimalTimeWindow,
       recommended_day: dayStr,
-      rationale: `${liftExplanation} Capitalizes on the active Google search trend for "${trend.title}" while directly grounding the discussion in your ${userNiche} authority.`,
-      caption_draft: generateLocalizedCaption(userLanguage, trend.title, userNiche, idx + 1),
+      caption_draft: dynamicCaption,
+      caption_variations: {
+        story_style: `Behind the scenes with ${trend.title}: Seeing how rapidly conversations shift reminds me why staying true to ${pillarName} matters more than fleeting hype. What are you focusing on today?`,
+        punchy_style: `Stop overcomplicating ${trend.title}. Discipline and execution beat talent every time. Agree or disagree? Let's hear it in the comments.`,
+        value_style: `3 lessons from ${trend.title} for ${userNiche}:\n1. Anchor your strategy in real audience value.\n2. Execute the fundamentals daily.\n3. Turn momentum into long-term habits.\nSave this for your next planning session! 📌`,
+      },
+      hook_lines: [
+        `The truth about ${trend.title} nobody talks about.`,
+        `How ${trend.title} directly affects your ${userNiche} strategy.`
+      ],
       suggested_hashtags: generateHashtags(userNiche, trend.title),
       creation_blueprint: {
-        hook: `First 3 seconds / Slide 1: Bold provocative statement or question regarding "${trend.title}".`,
+        hook: `First 3 seconds / Slide 1: Bold statement or visual framing connecting ${trend.title} to ${userNiche}.`,
         body: `Next 15-25 seconds: 3 evidence-backed perspectives tying the trend to real community impact.`,
         call_to_action: `Final 5 seconds: Direct audience prompt asking for their thoughts in the comments.`,
         production_tips: [
@@ -564,7 +649,7 @@ Output ONLY a valid JSON array of 3 objects. No markdown backticks.`;
     handle: cleanHandle,
     user_niche: userNiche,
     sub_niche: subNiche,
-    language_preference: userLanguage,
+    language_preference: targetLanguage,
     follower_tier: bucket,
     optimal_time_window: optimalTimeWindow,
     dominant_format_recommendation: bestFormat,
@@ -580,42 +665,10 @@ Output ONLY a valid JSON array of 3 objects. No markdown backticks.`;
   return res.json(payload);
 });
 
-// Helper: Localized caption generator
-function generateLocalizedCaption(lang: string, topic: string, niche: string, index: number): string {
-  const l = (lang || 'English').toLowerCase();
-
-  if (l.includes('urdu') || l.includes('hindi')) {
-    if (l.includes('roman') || l.includes('bilingual')) {
-      if (index === 1) {
-        return `Aaj hum baat kar rahe hain ${topic} ke baare mein! 🔥 Yeh topic is waqt top trending par hai aur iska direct asar hamari community par parta hai. Aapka is par kya khayal hai? Comments mein zaroor batayein! 👇`;
-      } else if (index === 2) {
-        return `Bohat se log ${topic} ke baray mein ahem pehlu miss kar dete hain. Is post mein 4 ahem facts share kiye hain jo har kisi ko janne chahiyen. Save karlein baad ke liye! 📌`;
-      } else {
-        return `Weekly perspective: ${topic} se hum ne kya seekha? Apni raye share karein, aain mil kar discuss karte hain. 💬✨`;
-      }
-    } else {
-      return `${topic} کے حوالے سے سب سے اہم نکات جو آپ کو معلوم ہونے چاہئیں۔ اس پوسٹ کو محفوظ کر لیں اور اپنی رائے کمنٹس میں بتائیں! 👇`;
-    }
-  } else if (l.includes('portuguese')) {
-    return `Em foco hoje: ${topic}. Uma análise direta e necessária sobre como isso impacta nosso dia a dia. Deixe sua opinião nos comentários abaixo! 👇⚽️`;
-  } else if (l.includes('spanish')) {
-    return `¡Analizando a fondo ${topic}! Puntos clave sobre esta tendencia y su impacto directo. ¿Cuál es tu experiencia? ¡Comenta abajo! 👇`;
-  }
-
-  // English default
-  if (index === 1) {
-    return `Breaking down the real dynamics behind ${topic}. While search interest is surging, the underlying conversation that matters most is how this affects everyday people. Here are the 3 takeaways you need to know. What’s your take? Drop your thoughts below 👇`;
-  } else if (index === 2) {
-    return `The biggest overlooked reality about ${topic}—and why standard headlines are missing the point. Swipe through for the full evidence breakdown. Make sure to save this post for reference! 📌`;
-  } else {
-    return `Perspective on ${topic}: Systems don’t change until we pay attention and demand accountability. How are you approaching this in your own work? Let’s discuss in the comments 💬`;
-  }
-}
-
-// Helper: Hashtag generator
+// Helper: Dynamic Hashtag generator
 function generateHashtags(niche: string, topic: string): string[] {
   const cleanNiche = niche.toLowerCase().replace(/[^a-z0-9]/g, '');
   const cleanTopic = topic.toLowerCase().replace(/[^a-z0-9]/g, '');
-  const base = [`#${cleanNiche}`, `#${cleanTopic}`, '#trending', '#googleTrends', '#contentStrategy'];
-  return [...new Set(base)].slice(0, 5);
+  const base = [`#${cleanNiche}`, `#${cleanTopic}`, '#contentStrategy', '#creatorEconomy', '#viralGrowth', '#trendingNow'];
+  return [...new Set(base)].slice(0, 6);
 }
