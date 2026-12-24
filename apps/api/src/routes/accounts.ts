@@ -1,3 +1,4 @@
+import { requireHandleAccess, visibleHandles } from '../lib/user-links.js';
 import { Router, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -8,6 +9,9 @@ import { computePostDiagnostics } from '../lib/postDiagnostics.js';
 import { generatePostAIAnalysis } from '../lib/post-ai-analysis.js';
 
 export const accountsRouter = Router();
+
+// Users may only read accounts they have linked (admins: any).
+const handleParam = requireHandleAccess((req) => req.params.handle);
 
 const demoAudience = {
   handle: 'biilalsphotography',
@@ -109,11 +113,16 @@ function getLocalAccounts() {
 
 // GET /api/accounts - List all accounts with completeness metrics
 accountsRouter.get('/', async (req: Request, res: Response) => {
-  return res.json({ accounts: getLocalAccounts() });
+  // Admins see every tracked account; users only the handles they have linked.
+  const visible = visibleHandles(res);
+  const accounts = getLocalAccounts();
+  return res.json({
+    accounts: visible ? accounts.filter((a: any) => visible.includes(String(a.handle || '').toLowerCase())) : accounts,
+  });
 });
 
 // GET /api/accounts/:handle - Profile and snapshots
-accountsRouter.get('/:handle', async (req: Request, res: Response) => {
+accountsRouter.get('/:handle', handleParam, async (req: Request, res: Response) => {
   let cleanHandle: string;
   try {
     cleanHandle = sanitizeAndValidateHandle(req.params.handle);
@@ -131,7 +140,7 @@ accountsRouter.get('/:handle', async (req: Request, res: Response) => {
 });
 
 // GET /api/accounts/:handle/posts - Grid of posts with metric details & sources
-accountsRouter.get('/:handle/posts', async (req: Request, res: Response) => {
+accountsRouter.get('/:handle/posts', handleParam, async (req: Request, res: Response) => {
   let cleanHandle: string;
   try {
     cleanHandle = sanitizeAndValidateHandle(req.params.handle);
@@ -352,7 +361,7 @@ accountsRouter.delete('/:idOrHandle', async (req: Request, res: Response) => {
 });
 
 // GET /api/accounts/:handle/audience - FR-30 Audience Breakdown
-accountsRouter.get('/:handle/audience', async (req: Request, res: Response) => {
+accountsRouter.get('/:handle/audience', handleParam, async (req: Request, res: Response) => {
   let cleanHandle: string;
   try {
     cleanHandle = sanitizeAndValidateHandle(req.params.handle);
@@ -384,7 +393,7 @@ accountsRouter.get('/:handle/audience', async (req: Request, res: Response) => {
 });
 
 // GET /api/accounts/:handle/export/csv - FR-31 Data Export (CSV format)
-accountsRouter.get('/:handle/export/csv', async (req: Request, res: Response) => {
+accountsRouter.get('/:handle/export/csv', handleParam, async (req: Request, res: Response) => {
   let cleanHandle: string;
   try {
     cleanHandle = sanitizeAndValidateHandle(req.params.handle);

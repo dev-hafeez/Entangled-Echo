@@ -1,3 +1,4 @@
+import { isVerifiedHandle } from '../lib/user-links.js';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
@@ -358,7 +359,15 @@ export class SchedulerService {
 
       let publishedId = `mock_pub_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
 
-      if (liveToken && liveAccountId && post.mediaUrl && !post.mediaUrl.startsWith('/')) {
+      // The live token in .env belongs to one Instagram account (META_IG_HANDLE). Publish for
+      // real only when the post is for that account AND its author verified ownership via
+      // Graph API login; everything else goes to the mock provider instead of the wrong account.
+      const liveHandle = (process.env.META_IG_HANDLE || '').toLowerCase().replace(/^@/, '');
+      const postHandle = String(post.accountHandle || '').toLowerCase().replace(/^@/, '');
+      const mayPublishLive =
+        Boolean(liveHandle) && postHandle === liveHandle && isVerifiedHandle(post.userId, postHandle);
+
+      if (mayPublishLive && liveToken && liveAccountId && post.mediaUrl && !post.mediaUrl.startsWith('/')) {
         const client = new GraphApiClient({ accessToken: liveToken });
         const fullCaption = `${post.caption}\n\n${(post.hashtags || []).map((h) => (h.startsWith('#') ? h : `#${h}`)).join(' ')}`.trim();
         const res = await client.publishMedia(liveAccountId, {

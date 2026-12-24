@@ -647,6 +647,15 @@ function DashboardPageContent() {
     }
     cleanHandle = cleanHandle.replace(/^@/, '').replace(/\/$/, '');
 
+    // Step 0: Link the handle to this user; the API only serves linked handles.
+    try {
+      await api.linkHandle(cleanHandle);
+    } catch (err: any) {
+      setModalError(err.message || 'Could not link this account');
+      setIsProcessing(false);
+      return;
+    }
+
     // Step 1: Check if account already exists in data
     try {
       const existingAccount = await api.getAccount(cleanHandle).catch(() => null);

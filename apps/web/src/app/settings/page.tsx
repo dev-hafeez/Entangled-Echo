@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useUser, SignOutButton } from '@clerk/nextjs';
 import Link from 'next/link';
 import { api } from '@/lib/api';
@@ -14,6 +14,19 @@ export default function SettingsPage() {
   const [saveMessage, setSaveMessage] = useState<string>('');
   const [referenceTime, setReferenceTime] = useState<Date | null>(null);
   const [activeHandle, setActiveHandle] = useState<string>('');
+  const reloadAccounts = useRef<() => Promise<void>>(async () => {});
+  const [unlinkError, setUnlinkError] = useState('');
+
+  const handleUnlink = async (handle: string) => {
+    if (!window.confirm(`Unlink ${handle}? Its scraped data stays, but you will need to add it again to use it.`)) return;
+    setUnlinkError('');
+    try {
+      await api.unlinkHandle(handle.replace(/^@/, ''));
+      await reloadAccounts.current();
+    } catch (err: any) {
+      setUnlinkError(err.message || 'Could not unlink the account');
+    }
+  };
   const [connectedAccounts, setConnectedAccounts] = useState<Array<{
     platform: string;
     handle: string;
@@ -43,31 +56,28 @@ export default function SettingsPage() {
     const savedStatus = localStorage.getItem('ee_default_post_status') as 'DRAFT' | 'SCHEDULED' | null;
     if (savedStatus) setDefaultPostStatus(savedStatus);
 
-    // Load the social account linked to this Clerk account
+    // Load the social accounts linked to this Clerk account
     const loadConnectedAccount = async () => {
       if (!isLoaded || !user?.id) return;
-      const serverProfile = await api.getUserProfile(user.id).catch(() => null);
+      const links = await api.getLinkedHandles().catch(() => ({ handle: '', handles: [] as string[] }));
       if (cancelled) return;
-      const handle = serverProfile?.profile?.handle || '';
-
-      if (handle) {
-        const isDemoAccount = handle.toLowerCase() === 'biilalsphotography';
-        setActiveHandle(handle);
-        setConnectedAccounts([
-          {
-            platform: 'Instagram Business',
+      setActiveHandle(links.handle || '');
+      setConnectedAccounts(
+        links.handles.map((handle) => {
+          const isDemoAccount = handle === 'biilalsphotography';
+          const isActive = handle === links.handle;
+          return {
+            platform: isActive ? 'Instagram (active)' : 'Instagram',
             handle: `@${handle}`,
             status: isDemoAccount ? 'mock_mode' : 'connected',
             mode: isDemoAccount
               ? 'Offline demo profile — stored snapshots; no Meta Graph API connection'
-              : process.env.NEXT_PUBLIC_DATA_MODE === 'live' ? 'Official account sync' : 'Connected account',
-          },
-        ]);
-      } else {
-        setActiveHandle('');
-        setConnectedAccounts([]);
-      }
+              : process.env.NEXT_PUBLIC_DATA_MODE === 'live' ? 'Official account sync' : 'Linked account',
+          };
+        }),
+      );
     };
+    reloadAccounts.current = loadConnectedAccount;
 
     loadConnectedAccount();
 
@@ -183,7 +193,7 @@ export default function SettingsPage() {
               <div className="py-5 text-sm font-bold text-[#151515]">No social account connected yet.</div>
             )}
             {connectedAccounts.map((acc) => (
-              <div key={acc.platform} className="py-4 flex items-center justify-between">
+              <div key={acc.handle} className="py-4 flex items-center justify-between">
                 <div>
                   <div className="flex items-center space-x-2">
                     <span className="font-semibold text-sm text-[#1b3026]">{acc.platform}</span>
@@ -201,17 +211,26 @@ export default function SettingsPage() {
                       Mock / Offline Provider
                     </span>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => handleUnlink(acc.handle)}
+                    className="ml-3 text-xs font-bold text-[#151515] underline underline-offset-4 hover:no-underline"
+                  >
+                    Unlink
+                  </button>
                 </div>
               </div>
             ))}
           </div>
+
+          {unlinkError && <p className="mt-3 text-xs font-bold text-[#151515]">{unlinkError}</p>}
 
           <div className="mt-6 pt-4 border-t border-[#e3e8e1] flex items-center justify-end">
             <Link
               href="/dashboard?change_account=1"
               className="text-xs font-bold text-[#151515] hover:text-[#151515] underline underline-offset-4"
             >
-              {activeHandle ? 'Change Connected Account' : 'Connect Account'} &rarr;
+              {activeHandle ? 'Add or Switch Account' : 'Connect Account'} &rarr;
             </Link>
           </div>
         </div>

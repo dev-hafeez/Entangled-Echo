@@ -1,3 +1,11 @@
+import {
+  linkedHandles,
+  linkHandle,
+  LinkLimitError,
+  readUserLinks,
+  requireHandleAccess,
+  unlinkHandle,
+} from '../lib/user-links.js';
 import { Router, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -47,21 +55,51 @@ onboardingRouter.post('/user-profile', requireClerkUser, (req: Request, res: Res
     return res.status(403).json({ error: 'Cannot modify another user profile' });
   }
 
-  const profile = {
-    userId,
-    handle: handle.toLowerCase().replace(/^@/, ''),
-    languagePreference: languagePreference || nicheData?.language_preference || 'English',
-    accountType: accountType || null,
-    growthGoal: growthGoal || null,
-    nicheData: nicheData || null,
-    updatedAt: new Date().toISOString(),
-  };
-
-  fs.writeFileSync(getUserAccountFile(userId), JSON.stringify(profile, null, 2));
+  let profile;
+  try {
+    profile = linkHandle(userId, handle, {
+      makeActive: true,
+      extra: {
+        languagePreference: languagePreference || nicheData?.language_preference || 'English',
+        accountType: accountType || null,
+        growthGoal: growthGoal || null,
+        ...(nicheData !== undefined ? { nicheData: nicheData || null } : {}),
+      },
+    });
+  } catch (err: any) {
+    return res.status(err instanceof LinkLimitError ? 403 : 400).json({ error: err.message });
+  }
   return res.json({ success: true, profile });
 });
 
 // ── GET /api/onboarding/user-profile/:userId ────────────────────────────────
+// ── Linked Instagram accounts (see lib/user-links.ts) ───────────────────────
+// POST /api/onboarding/link { handle } - link a handle before scraping or viewing it
+onboardingRouter.post('/link', requireClerkUser, (req: Request, res: Response) => {
+  try {
+    const profile = linkHandle(res.locals.authenticatedUserId, req.body?.handle);
+    return res.json({ success: true, handles: profile.handles, handle: profile.handle });
+  } catch (err: any) {
+    return res.status(err instanceof LinkLimitError ? 403 : 400).json({ error: err.message });
+  }
+});
+
+// GET /api/onboarding/links - handles linked to the signed-in user
+onboardingRouter.get('/links', requireClerkUser, (req: Request, res: Response) => {
+  const profile = readUserLinks(res.locals.authenticatedUserId);
+  return res.json({ handle: profile.handle || '', handles: linkedHandles(res.locals.authenticatedUserId) });
+});
+
+// DELETE /api/onboarding/link/:handle - unlink a handle (its public data stays)
+onboardingRouter.delete('/link/:handle', requireClerkUser, (req: Request, res: Response) => {
+  try {
+    const profile = unlinkHandle(res.locals.authenticatedUserId, req.params.handle);
+    return res.json({ success: true, handles: profile.handles, handle: profile.handle });
+  } catch (err: any) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
 onboardingRouter.get('/user-profile/:userId', requireClerkUser, (req: Request, res: Response) => {
   const { userId } = req.params;
   if (userId !== res.locals.authenticatedUserId) {
@@ -529,7 +567,7 @@ Output ONLY valid JSON. No markdown, no backticks, no explanation outside the JS
   };
 }
 
-onboardingRouter.post('/analyze-niche', async (req: Request, res: Response) => {
+onboardingRouter.post('/analyze-niche', requireHandleAccess((req) => req.body?.handle), async (req: Request, res: Response) => {
   const { handle, platform = 'instagram' } = req.body;
   if (!handle) {
     return res.status(400).json({ error: 'Handle is required' });
@@ -857,7 +895,7 @@ function buildFallbackFromSignals(
 }
 
 // ── GET /api/onboarding/niche/:handle ────────────────────────────────────────
-onboardingRouter.get('/niche/:handle', (req: Request, res: Response) => {
+onboardingRouter.get('/niche/:handle', requireHandleAccess((req) => req.params.handle), (req: Request, res: Response) => {
   let cleanHandle: string;
   try {
     cleanHandle = sanitizeAndValidateHandle(req.params.handle);

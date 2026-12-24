@@ -1,3 +1,4 @@
+import { requireHandleAccess } from '../lib/user-links.js';
 import { Router, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -72,7 +73,7 @@ notificationsRouter.post('/create', requireClerkUser, async (req: Request, res: 
 });
 
 // POST /api/notifications/digest/trigger - Send weekly email digest (FR-34)
-notificationsRouter.post('/digest/trigger', requireClerkUser, async (req: Request, res: Response) => {
+notificationsRouter.post('/digest/trigger', requireClerkUser, requireHandleAccess((req) => req.body?.handle), async (req: Request, res: Response) => {
   const { handle, email } = req.body;
   if (!handle || !email) {
     return res.status(400).json({ error: 'handle and email are required' });
@@ -87,7 +88,7 @@ notificationsRouter.post('/digest/trigger', requireClerkUser, async (req: Reques
 });
 
 // GET /api/notifications/digest/preview - Preview the weekly digest email HTML for an existing ingested account
-notificationsRouter.get('/digest/preview', (req: Request, res: Response) => {
+notificationsRouter.get('/digest/preview', requireHandleAccess((req) => req.query.handle), (req: Request, res: Response) => {
   const handle = (req.query.handle as string)?.toLowerCase().replace(/^@/, '');
   if (!handle) {
     res.setHeader('Content-Type', 'text/html');

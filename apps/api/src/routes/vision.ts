@@ -1,3 +1,4 @@
+import { linkedHandles, linkHandle } from '../lib/user-links.js';
 import { Router, Request, Response, NextFunction } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -76,34 +77,14 @@ function getCreatorContext(
     }
   } catch {}
 
-  // No server-side link yet (older accounts only cached the handle in the browser):
-  // use the handle the signed-in client sends, if we actually hold data for it,
-  // and persist the link so every page resolves the same account from now on.
+  // No active handle saved yet (older accounts only cached it in the browser): accept the
+  // handle the client sends only if the user has linked it, and make it the active one.
   if (!handle && safeUserId && clientHandle) {
     try {
       const candidate = sanitizeAndValidateHandle(clientHandle);
-      const hasData = ['profiles', 'posts', 'niches'].some((dir) =>
-        fs.existsSync(path.join(config.localStorageDir, dir, `${candidate}.json`)),
-      );
-      if (hasData) {
+      if (linkedHandles(safeUserId).includes(candidate)) {
+        linkHandle(safeUserId, candidate, { makeActive: true });
         handle = candidate;
-        const sessionsDir = path.join(config.localStorageDir, 'user_sessions');
-        fs.mkdirSync(sessionsDir, { recursive: true });
-        fs.writeFileSync(
-          path.join(sessionsDir, `${safeUserId}.json`),
-          JSON.stringify(
-            {
-              languagePreference: 'English',
-              nicheData: null,
-              ...(userProfile && typeof userProfile === 'object' ? userProfile : {}),
-              userId: safeUserId,
-              handle,
-              updatedAt: new Date().toISOString(),
-            },
-            null,
-            2,
-          ),
-        );
       }
     } catch {}
   }
@@ -426,7 +407,7 @@ export async function handleChat(req: Request, res: Response) {
 
   const input = chatInputSchema.safeParse({ ...req.body, messages });
   if (!input.success) {
-    return res.status(400).json({ error: input.error.errors[0]?.message || 'Invalid request.' });
+    return res.status(400).json({ error: input.error.issues[0]?.message || 'Invalid request.' });
   }
   if (input.data.messages[input.data.messages.length - 1]?.role !== 'user') {
     return res.status(400).json({ error: 'The latest chat message must be from you.' });

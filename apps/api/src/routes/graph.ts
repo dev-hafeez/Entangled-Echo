@@ -1,3 +1,4 @@
+import { linkHandle, LinkLimitError } from '../lib/user-links.js';
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { GraphApiClient } from '../services/graph-api.js';
@@ -18,7 +19,7 @@ graphApiRouter.post('/connect', async (req: Request, res: Response) => {
   if (!parsed.success) {
     return res.status(400).json({
       error: 'Invalid request body',
-      details: parsed.error.errors,
+      details: parsed.error.issues,
     });
   }
 
@@ -32,6 +33,14 @@ graphApiRouter.post('/connect', async (req: Request, res: Response) => {
 
     // Ingest account & posts
     const result = await client.ingestAccount(instagramAccountId);
+
+    // A working Graph token proves the user controls this account: link it as verified,
+    // which is what allows live publishing for it.
+    try {
+      linkHandle(res.locals.authenticatedUserId, result.handle, { makeActive: true, verified: true });
+    } catch (err: any) {
+      return res.status(err instanceof LinkLimitError ? 403 : 400).json({ error: err.message });
+    }
 
     return res.json({
       success: true,

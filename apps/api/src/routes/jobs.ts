@@ -1,3 +1,4 @@
+import { visibleHandles } from '../lib/user-links.js';
 import { Router, Request, Response } from 'express';
 import { localJobQueue } from '../lib/local-queue.js';
 
@@ -9,7 +10,8 @@ jobsRouter.get('/', (req: Request, res: Response) => {
   const search = ((req.query.search as string) || '').trim();
   const page = Math.max(1, parseInt((req.query.page as string) || '1', 10));
   const limit = Math.min(500, Math.max(1, parseInt((req.query.limit as string) || '100', 10)));
-  return res.json(localJobQueue.queryJobs({ status, search, page, limit }));
+  // Users only see jobs for their linked handles; admins see the whole queue.
+  return res.json(localJobQueue.queryJobs({ status, search, page, limit, handles: visibleHandles(res) }));
 });
 
 // POST /api/jobs/:id/retry - Retry a failed or cancelled job

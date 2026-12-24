@@ -266,12 +266,17 @@ class LocalJobQueue {
     search?: string;
     page?: number;
     limit?: number;
+    /** Only jobs for these handles (null/undefined = all). */
+    handles?: string[] | null;
   }) {
-    const { status = 'all', search = '', page = 1, limit = 100 } = params;
+    const { status = 'all', search = '', page = 1, limit = 100, handles } = params;
+    const scoped = handles
+      ? this.jobs.filter((j) => handles.includes(String(j.normalized_handle || '').toLowerCase()))
+      : this.jobs;
 
     // Summary counts
     const summary = {
-      total: this.jobs.length,
+      total: scoped.length,
       queued: 0,
       running: 0,
       done: 0,
@@ -279,7 +284,7 @@ class LocalJobQueue {
       cancelled: 0,
     };
 
-    for (const j of this.jobs) {
+    for (const j of scoped) {
       if (j.status === 'queued') summary.queued++;
       else if (j.status === 'running') summary.running++;
       else if (j.status === 'done') summary.done++;
@@ -288,7 +293,7 @@ class LocalJobQueue {
     }
 
     // Filter
-    let filtered = this.jobs;
+    let filtered = scoped;
     if (status && status !== 'all') {
       if (status === 'failed') {
         filtered = filtered.filter((j) => j.status === 'failed' || j.status === 'partial');

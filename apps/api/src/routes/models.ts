@@ -1,3 +1,4 @@
+import { requireHandleAccess, visibleHandles } from '../lib/user-links.js';
 import { Router, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -15,7 +16,10 @@ const registryPath = () => path.join(config.localStorageDir, 'models.json');
 const artifactsDir = () => path.join(config.projectRoot, 'services', 'ml', 'artifacts');
 
 modelsRouter.get('/', (req: Request, res: Response) => {
-  const models = readJsonSafe<any[]>(registryPath(), []);
+  const visible = visibleHandles(res);
+  const models = readJsonSafe<any[]>(registryPath(), []).filter(
+    (m) => !visible || m.model_type !== 'personal' || visible.includes(String(m.account_handle || '').toLowerCase()),
+  );
   models.sort((a, b) => String(b.trained_at || '').localeCompare(String(a.trained_at || '')));
   return res.json({ models });
 });
@@ -44,7 +48,7 @@ modelsRouter.post('/train-global', requireAdmin, async (req: Request, res: Respo
 });
 
 // POST /api/models/train-personal/:handle - Trigger training of personal model
-modelsRouter.post('/train-personal/:handle', async (req: Request, res: Response) => {
+modelsRouter.post('/train-personal/:handle', requireHandleAccess((req) => req.params.handle), async (req: Request, res: Response) => {
   let cleanHandle: string;
   try {
     cleanHandle = sanitizeAndValidateHandle(req.params.handle);
@@ -84,12 +88,12 @@ const predictSchema = z.object({
 });
 
 // POST /api/models/predict - Predict engagement rate
-modelsRouter.post('/predict', async (req: Request, res: Response) => {
+modelsRouter.post('/predict', requireHandleAccess((req) => req.body?.handle), async (req: Request, res: Response) => {
   const parseResult = predictSchema.safeParse(req.body);
   if (!parseResult.success) {
     return res.status(400).json({
       error: 'Invalid prediction parameters',
-      details: parseResult.error.errors,
+      details: parseResult.error.issues,
     });
   }
 

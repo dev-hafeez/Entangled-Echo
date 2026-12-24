@@ -1,3 +1,4 @@
+import { canAccessHandle, MAX_LINKED_HANDLES } from '../lib/user-links.js';
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { normalizeTarget } from '../scraper/normalize.js';
@@ -20,11 +21,12 @@ scrapeRouter.post('/', async (req: Request, res: Response) => {
   if (!parseResult.success) {
     return res.status(400).json({
       error: 'Invalid request body',
-      details: parseResult.error.errors,
+      details: parseResult.error.issues,
     });
   }
 
   const { inputs, maxPosts, headless } = parseResult.data;
+  const isAdmin = Boolean(res.locals.isAdmin);
 
   const jobsToInsert = inputs.map((input) => {
     const normalized = normalizeTarget(input);
@@ -36,6 +38,23 @@ scrapeRouter.post('/', async (req: Request, res: Response) => {
       headless: headless !== undefined ? headless : true,
     };
   });
+
+  // Users may only scrape accounts they have linked, a few posts at a time, headless.
+  if (!isAdmin) {
+    if (jobsToInsert.length > MAX_LINKED_HANDLES) {
+      return res.status(400).json({ error: `At most ${MAX_LINKED_HANDLES} accounts per request` });
+    }
+    for (const job of jobsToInsert) {
+      if (job.target_type === 'post_url' || !canAccessHandle(res, job.normalized_handle)) {
+        return res.status(403).json({
+          error: `@${job.normalized_handle} is not linked to your account. Add it from the dashboard first.`,
+          code: 'HANDLE_NOT_LINKED',
+        });
+      }
+      job.max_posts = Math.min(job.max_posts ?? 60, 60) || 60;
+      job.headless = true;
+    }
+  }
 
   // Enqueue locally instantly (sub-millisecond, zero timeout, supports 2,000+ jobs)
   const enqueuedJobs = localJobQueue.enqueue(jobsToInsert);

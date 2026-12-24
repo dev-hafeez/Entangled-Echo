@@ -1,3 +1,4 @@
+import { requireHandleAccess } from '../lib/user-links.js';
 import { Router, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -201,7 +202,7 @@ export function saveRecPreferences(handle: string, prefs: RecommendationPreferen
 }
 
 // POST /api/recommendations/feedback - FR-24 Accept/Reject Learning Mechanism
-recommendationsRouter.post('/feedback', async (req: Request, res: Response) => {
+recommendationsRouter.post('/feedback', requireHandleAccess((req) => req.body?.handle), async (req: Request, res: Response) => {
   const { handle, accepted, mediaType, topic } = req.body;
   if (!handle) {
     return res.status(400).json({ error: 'handle is required' });
@@ -272,7 +273,7 @@ recommendationsRouter.post('/feedback', async (req: Request, res: Response) => {
 });
 
 // GET /api/recommendations/preferences - View active preference weights
-recommendationsRouter.get('/preferences', (req: Request, res: Response) => {
+recommendationsRouter.get('/preferences', requireHandleAccess((req) => req.query.handle), (req: Request, res: Response) => {
   const rawHandle = req.query.handle as string;
   if (!rawHandle) return res.status(400).json({ error: 'handle parameter is required' });
   let handle: string;
@@ -286,7 +287,7 @@ recommendationsRouter.get('/preferences', (req: Request, res: Response) => {
 });
 
 // POST /api/recommendations/generate
-recommendationsRouter.post('/generate', async (req: Request, res: Response) => {
+recommendationsRouter.post('/generate', requireHandleAccess((req) => req.body?.handle), async (req: Request, res: Response) => {
   const { handle, platform = 'instagram' } = req.body;
   if (!handle) {
     return res.status(400).json({ error: 'handle is required' });

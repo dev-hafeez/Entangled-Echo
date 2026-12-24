@@ -142,6 +142,13 @@ export const api = {
   getNiche: (handle: string) =>
     fetchFromApi(`/api/onboarding/niche/${encodeURIComponent(handle)}`),
 
+  // Instagram handles linked to the signed-in user (the API only serves linked handles)
+  linkHandle: (handle: string) =>
+    fetchFromApi('/api/onboarding/link', { method: 'POST', body: JSON.stringify({ handle }) }),
+  getLinkedHandles: (): Promise<{ handle: string; handles: string[] }> => fetchFromApi('/api/onboarding/links'),
+  unlinkHandle: (handle: string) =>
+    fetchFromApi(`/api/onboarding/link/${encodeURIComponent(handle)}`, { method: 'DELETE' }),
+
   saveUserProfile: (body: { userId: string; handle: string; nicheData?: any; languagePreference?: string; accountType?: string; growthGoal?: string }) =>
     fetchFromApi('/api/onboarding/user-profile', {
       method: 'POST',

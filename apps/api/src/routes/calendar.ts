@@ -1,3 +1,4 @@
+import { canAccessHandle, requireHandleAccess } from '../lib/user-links.js';
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { schedulerService } from '../services/scheduler.js';
@@ -17,7 +18,7 @@ const createPostSchema = z.object({
   status: z.enum(['DRAFT', 'SCHEDULED']).optional().default('SCHEDULED'),
   aiSuggestedSlot: z.boolean().optional(),
   confidenceScore: z.number().optional(),
-  recommendation: z.record(z.unknown()).optional(),
+  recommendation: z.record(z.string(), z.unknown()).optional(),
 });
 
 // GET /api/calendar/posts - List scheduled posts for user/handle
@@ -43,9 +44,12 @@ calendarRouter.get('/posts/:id', (req: Request, res: Response) => {
 calendarRouter.post('/posts', (req: Request, res: Response) => {
   const parse = createPostSchema.safeParse(req.body);
   if (!parse.success) {
-    return res.status(400).json({ error: parse.error.errors[0]?.message || 'Invalid payload' });
+    return res.status(400).json({ error: parse.error.issues[0]?.message || 'Invalid payload' });
   }
 
+  if (!canAccessHandle(res, String(parse.data.accountHandle).replace(/^@/, ''))) {
+    return res.status(403).json({ error: `@${parse.data.accountHandle} is not linked to your account`, code: 'HANDLE_NOT_LINKED' });
+  }
   const post = schedulerService.createPost(res.locals.authenticatedUserId, parse.data);
   return res.status(201).json({ success: true, post });
 });
@@ -105,7 +109,7 @@ calendarRouter.delete('/posts/:id', (req: Request, res: Response) => {
 });
 
 // GET /api/calendar/slots/recommended - Optimal scheduling slots for creator
-calendarRouter.get('/slots/recommended', (req: Request, res: Response) => {
+calendarRouter.get('/slots/recommended', requireHandleAccess((req) => req.query.handle), (req: Request, res: Response) => {
   const handle = (req.query.handle as string)?.toLowerCase().replace(/^@/, '');
   if (!handle) {
     return res.status(400).json({ error: 'handle parameter is required' });
