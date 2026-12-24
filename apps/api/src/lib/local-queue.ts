@@ -17,6 +17,7 @@ export interface LocalJob {
   progress_found: number | null;
   progress_detailed: number | null;
   progress_failed: number | null;
+  progress_stage?: string | null;
   failure_reason: string | null;
   error: string | null;
   session_authenticated?: boolean;
@@ -108,6 +109,7 @@ class LocalJobQueue {
       progress_found: 0,
       progress_detailed: 0,
       progress_failed: 0,
+      progress_stage: 'Starting scrape',
       failure_reason: null,
       error: null,
       created_at: now,
@@ -157,13 +159,14 @@ class LocalJobQueue {
 
   public updateProgress(
     jobId: string,
-    progress: { found?: number; detailed?: number; failed?: number }
+    progress: { found?: number; detailed?: number; failed?: number; stage?: string }
   ) {
     const j = this.jobs.find((job) => job.id === jobId);
     if (j) {
       if (progress.found !== undefined) j.progress_found = progress.found;
       if (progress.detailed !== undefined) j.progress_detailed = progress.detailed;
       if (progress.failed !== undefined) j.progress_failed = progress.failed;
+      if (progress.stage !== undefined) j.progress_stage = progress.stage;
       j.heartbeat_at = new Date().toISOString();
       this.persist();
     }
@@ -213,6 +216,7 @@ class LocalJobQueue {
       j.progress_found = 0;
       j.progress_detailed = 0;
       j.progress_failed = 0;
+      j.progress_stage = 'Starting scrape';
       j.failure_reason = null;
       j.error = null;
       j.finished_at = null;

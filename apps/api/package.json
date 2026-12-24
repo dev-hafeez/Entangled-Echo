@@ -9,13 +9,16 @@
     "scrape": "tsx src/cli/scrape.ts",
     "worker": "tsx src/worker.ts",
     "report:completeness": "tsx src/cli/report-completeness.ts",
-    "build": "tsc"
+    "build": "tsc",
+    "test": "node --import tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit --noUnusedLocals"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.49.1",
+    "@clerk/backend": "^3.26.5",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "multer": "^2.5.0",
     "pino": "^9.6.0",
     "playwright": "^1.50.1",
     "sharp": "^0.35.5",
@@ -24,6 +27,7 @@
   "devDependencies": {
     "@types/cors": "^2.8.17",
     "@types/express": "^4.17.21",
+    "@types/multer": "^2.3.0",
     "@types/node": "^22.13.4",
     "pino-pretty": "^13.0.0",
     "tsx": "^4.19.3",

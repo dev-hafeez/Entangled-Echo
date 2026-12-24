@@ -62,7 +62,7 @@ async function run() {
   console.log(`Failed Details:     ${result.postsFailed}`);
 
   // Persist to database
-  console.log(`\nPersisting to Supabase database...`);
+  console.log(`\nSaving to local storage...`);
   const { accountId } = await persistScrapeData({
     profile: result.profile,
     posts: result.posts,

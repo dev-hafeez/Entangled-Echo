@@ -1,10 +1,215 @@
 [
   {
+    "id": "aff3a3a4-3f07-4f5f-930d-a324f5fa5066",
+    "model_type": "personal",
+    "version": "v_personal_20261224_184243",
+    "algorithm": "ridge_residual",
+    "metrics": {
+      "mae": 0.5257372390029751,
+      "used": false,
+      "spearman": 0.3916083916083916,
+      "blend_weight": 0.0,
+      "holdout_posts": 12,
+      "naive_mae_same_holdout": 0.5315368789109404,
+      "global_mae_same_holdout": 0.5280656972673045
+    },
+    "feature_importances": {
+      "global_prediction_weight": 0.0
+    },
+    "artifact_path": "personal_cristiano_v_personal_20261224_184243.joblib",
+    "training_rows_count": 60,
+    "trained_at": "2026-12-24T18:42:44.549141+00:00",
+    "account_handle": "cristiano",
+    "accounts": {
+      "handle": "cristiano"
+    }
+  },
+  {
+    "id": "1ab9d922-fe87-4484-a9f5-65ff48cee5a0",
+    "model_type": "global",
+    "version": "v_20261224_184130",
+    "algorithm": "lightgbm_huber",
+    "metrics": {
+      "cv": "GroupKFold(5) by creator",
+      "r2": 0.07373853010033482,
+      "mae": 1.0088101822895281,
+      "creators": 1167,
+      "spearman": 0.8149539422013762,
+      "baseline_mae": 1.0482559925069002,
+      "baseline_spearman": 0.7962494773133457,
+      "within_creator_spearman": 0.2808497154953739
+    },
+    "feature_importances": {
+      "is_reel": 0.0,
+      "weekday": 240.0,
+      "is_image": 45.0,
+      "is_video": 114.0,
+      "post_hour": 302.0,
+      "word_count": 320.0,
+      "emoji_count": 87.0,
+      "is_carousel": 39.0,
+      "cta_presence": 61.0,
+      "caption_pca_0": 487.0,
+      "caption_pca_1": 383.0,
+      "caption_pca_2": 377.0,
+      "caption_pca_3": 468.0,
+      "caption_pca_4": 498.0,
+      "caption_pca_5": 460.0,
+      "caption_pca_6": 445.0,
+      "caption_pca_7": 552.0,
+      "carousel_size": 165.0,
+      "has_timestamp": 0.0,
+      "hashtag_count": 179.0,
+      "log_followers": 661.0,
+      "mention_count": 106.0,
+      "caption_length": 397.0,
+      "creator_baseline": 1697.0,
+      "days_since_prev_post": 917.0
+    },
+    "artifact_path": "global_v_20261224_184130.joblib",
+    "training_rows_count": 14841,
+    "trained_at": "2026-12-24T18:41:31.979724+00:00",
+    "account_handle": null,
+    "accounts": null
+  },
+  {
+    "id": "146f11df-bfc4-4622-8dc0-a65d414dbd28",
+    "model_type": "personal",
+    "version": "v_personal_20261207_114732",
+    "algorithm": "stacked_ridge",
+    "metrics": {
+      "r2": -0.11087828942466316,
+      "mae": 0.18956281865544172,
+      "spearman": 0.49999999999999994,
+      "blend_weight": 0.7
+    },
+    "feature_importances": {
+      "global_prediction_weight": 0.7
+    },
+    "artifact_path": "personal_anjalisharma06__v_personal_20261207_114732.joblib",
+    "training_rows_count": 24,
+    "trained_at": "2026-12-07T11:47:34.424294+00:00",
+    "account_handle": "anjalisharma06_",
+    "accounts": {
+      "handle": "anjalisharma06_"
+    }
+  },
+  {
+    "id": "2064e28a-8627-4516-8ae5-1cf28ee01b89",
+    "model_type": "personal",
+    "version": "v_personal_20261207_113331",
+    "algorithm": "stacked_ridge",
+    "metrics": {
+      "r2": -126.77762788357731,
+      "mae": 0.0033763361414252085,
+      "spearman": -1.0,
+      "blend_weight": 0.1
+    },
+    "feature_importances": {
+      "global_prediction_weight": 0.1
+    },
+    "artifact_path": "personal_wired_v_personal_20261207_113331.joblib",
+    "training_rows_count": 12,
+    "trained_at": "2026-12-07T11:33:33.186742+00:00",
+    "account_handle": "wired",
+    "accounts": {
+      "handle": "wired"
+    }
+  },
+  {
+    "id": "e77797cd-c49a-4109-a405-3c447c1b4f57",
+    "model_type": "personal",
+    "version": "v_personal_20261207_113325",
+    "algorithm": "stacked_ridge",
+    "metrics": {
+      "r2": -0.3666212496074437,
+      "mae": 0.034071609411460084,
+      "spearman": 0.5,
+      "blend_weight": 0.1
+    },
+    "feature_importances": {
+      "global_prediction_weight": 0.1
+    },
+    "artifact_path": "personal_zendaya_v_personal_20261207_113325.joblib",
+    "training_rows_count": 12,
+    "trained_at": "2026-12-07T11:33:27.036713+00:00",
+    "account_handle": "zendaya",
+    "accounts": {
+      "handle": "zendaya"
+    }
+  },
+  {
+    "id": "90c4903f-627a-4133-be7b-4e508a52db3b",
+    "model_type": "personal",
+    "version": "v_personal_20261207_113319",
+    "algorithm": "stacked_ridge",
+    "metrics": {
+      "r2": -0.27853759116528587,
+      "mae": 0.01301900720882003,
+      "spearman": 0.006993006993006993,
+      "blend_weight": 1.0
+    },
+    "feature_importances": {
+      "global_prediction_weight": 1.0
+    },
+    "artifact_path": "personal_cristiano_v_personal_20261207_113319.joblib",
+    "training_rows_count": 60,
+    "trained_at": "2026-12-07T11:33:20.92329+00:00",
+    "account_handle": "cristiano",
+    "accounts": {
+      "handle": "cristiano"
+    }
+  },
+  {
+    "id": "e2ede0cb-54eb-4bd1-a8a6-f5fb2d20ae5c",
+    "model_type": "global",
+    "version": "v_20261207_113314",
+    "algorithm": "lightgbm",
+    "metrics": {
+      "r2": 0.03309554853745167,
+      "mae": 0.09587296147304693,
+      "spearman": 0.4258371568274644
+    },
+    "feature_importances": {
+      "is_reel": 0.0,
+      "hour_cos": 174.0,
+      "hour_sin": 250.0,
+      "is_image": 17.0,
+      "is_video": 50.0,
+      "word_count": 259.0,
+      "emoji_count": 49.0,
+      "is_carousel": 12.0,
+      "weekday_cos": 143.0,
+      "weekday_sin": 185.0,
+      "cta_presence": 7.0,
+      "caption_pca_0": 102.0,
+      "caption_pca_1": 85.0,
+      "caption_pca_2": 134.0,
+      "caption_pca_3": 129.0,
+      "caption_pca_4": 146.0,
+      "caption_pca_5": 168.0,
+      "caption_pca_6": 118.0,
+      "caption_pca_7": 109.0,
+      "carousel_size": 45.0,
+      "has_timestamp": 0.0,
+      "hashtag_count": 247.0,
+      "log_followers": 864.0,
+      "mention_count": 12.0,
+      "caption_length": 556.0,
+      "days_since_prev_post": 639.0
+    },
+    "artifact_path": "global_v_20261207_113314.joblib",
+    "training_rows_count": 4801,
+    "trained_at": "2026-12-07T11:33:16.723785+00:00",
+    "account_handle": null,
+    "accounts": null
+  },
+  {
     "id": "model-v_personal_20261107_111435",
     "model_type": "personal",
     "version": "v_personal_20261107_111435",
     "algorithm": "stacked_ridge",
-    "artifact_path": "personal/cristiano/v_personal_20261107_111435/model.joblib",
+    "artifact_path": "personal_cristiano_v_personal_20261107_111435.joblib",
     "metrics": {
       "mae": 0.010230267978216193,
       "r2": 0.07460772813262417,
@@ -25,7 +230,7 @@
     "model_type": "personal",
     "version": "v_personal_20261107_102520",
     "algorithm": "stacked_ridge",
-    "artifact_path": "personal/cristiano/v_personal_20261107_102520/model.joblib",
+    "artifact_path": "personal_cristiano_v_personal_20261107_102520.joblib",
     "metrics": {
       "mae": 0.00481848450182038,
       "r2": 0.3716562513703189,
@@ -46,7 +251,7 @@
     "model_type": "personal",
     "version": "v_personal_20261103_164715",
     "algorithm": "stacked_ridge",
-    "artifact_path": "personal/cristiano/v_personal_20261103_164715/model.joblib",
+    "artifact_path": "personal_cristiano_v_personal_20261103_164715.joblib",
     "metrics": {
       "mae": 0.00481848450182038,
       "r2": 0.3716562513703189,
@@ -65,7 +270,6 @@
   {
     "id": "model-v_20261103_154805",
     "model_type": "global",
-    "account_id": null,
     "version": "v_20261103_154805",
     "algorithm": "lightgbm",
     "metrics": {
@@ -99,7 +303,7 @@
       "caption_pca_6": 226,
       "caption_pca_7": 362
     },
-    "artifact_path": "global/v_20261103_154805/model.joblib",
+    "artifact_path": "global_v_20261103_154805.joblib",
     "training_rows_count": 13786,
     "trained_at": "2026-11-03T15:48:05.189251",
     "account_handle": null,
@@ -110,7 +314,7 @@
     "model_type": "personal",
     "version": "v_personal_20261103_153109",
     "algorithm": "stacked_ridge",
-    "artifact_path": "personal/djokernole/v_personal_20261103_153109/model.joblib",
+    "artifact_path": "personal_djokernole_v_personal_20261103_153109.joblib",
     "metrics": {
       "mae": 0.004490678997897356,
       "r2": 0.6927963996178498,
@@ -129,7 +333,6 @@
   {
     "id": "model-v_20261103_153036",
     "model_type": "global",
-    "account_id": null,
     "version": "v_20261103_153036",
     "algorithm": "lightgbm",
     "metrics": {
@@ -163,272 +366,18 @@
       "caption_pca_6": 226,
       "caption_pca_7": 362
     },
-    "artifact_path": "global/v_20261103_153036/model.joblib",
+    "artifact_path": "global_v_20261103_153036.joblib",
     "training_rows_count": 13786,
     "trained_at": "2026-11-03T15:30:36.973299",
     "account_handle": null,
     "accounts": null
   },
   {
-    "id": "model-v_20261103_174559_deploy",
-    "model_type": "ranking_deployable",
-    "version": "v_20261103_174559_deploy",
-    "algorithm": "ridge_ranking",
-    "status": "experimental",
-    "is_provisional": true,
-    "snapshot_id": "2026-11-03-clean-v2",
-    "output_semantics": "expected log(ER) lift versus this creator's typical post",
-    "artifact_path": "ranking/v_20261103_174559_deploy/model.joblib",
-    "metrics": {
-      "within_creator_spearman": 0.2335,
-      "spearman_ci_95": [
-        0.2005,
-        0.2689
-      ],
-      "paired_delta_vs_media_only": 0.0356,
-      "paired_delta_ci_95": [
-        0.0099,
-        0.0605
-      ],
-      "shuffled_floor_95": 0.0302
-    },
-    "feature_names": [
-      "media_image",
-      "media_reel",
-      "media_video",
-      "media_carousel",
-      "caption_length",
-      "hashtag_count",
-      "caption_pca_0",
-      "caption_pca_1",
-      "caption_pca_2",
-      "caption_pca_3",
-      "caption_pca_4",
-      "caption_pca_5",
-      "caption_pca_6",
-      "caption_pca_7"
-    ],
-    "timing_included": false,
-    "validity_note": {
-      "follower_buckets_validated": [
-        "100K-1M",
-        "over 1M"
-      ],
-      "features_used": [
-        "media_type",
-        "caption_length",
-        "hashtag_count",
-        "caption_embeddings_pca_8dim"
-      ],
-      "unvalidated_signals": [
-        "Under-100K creator predictions are not validated (31 eligible creators, lower CI bound does not beat floor)",
-        "Timing signals (hour sin/cos, relative hour, weekend, 4-hour blocks, post gap) degrade within-creator ranking and are strictly excluded"
-      ]
-    },
-    "trained_at": "2026-11-03T17:45:59.868476",
-    "notes": "Promoted to experimental after H2 (p=0.000) and H3 (p=0.015) passed Holm-Bonferroni at alpha=0.05 on age-adjusted benchmark."
-  },
-  {
-    "id": "model-v_20261103_174559_thumb_opt",
-    "model_type": "ranking_optional_thumbnail",
-    "version": "v_20261103_174559_thumb_opt",
-    "algorithm": "ridge_ranking_with_thumbnail",
-    "status": "provisional",
-    "is_provisional": true,
-    "snapshot_id": "2026-11-03-clean-v2",
-    "output_semantics": "expected log(ER) lift versus this creator's typical post (with image thumbnail supplied)",
-    "artifact_path": "ranking/v_20261103_174559_thumb_opt/model.joblib",
-    "metrics": {
-      "within_creator_spearman": 0.2564,
-      "spearman_ci_95": [
-        0.2217,
-        0.2887
-      ],
-      "paired_delta_vs_deployable": 0.0259,
-      "paired_delta_ci_95": [
-        0.0022,
-        0.0488
-      ]
-    },
-    "feature_names": [
-      "media_image",
-      "media_reel",
-      "media_video",
-      "media_carousel",
-      "caption_length",
-      "hashtag_count",
-      "caption_pca_0",
-      "caption_pca_1",
-      "caption_pca_2",
-      "caption_pca_3",
-      "caption_pca_4",
-      "caption_pca_5",
-      "caption_pca_6",
-      "caption_pca_7",
-      "thumbnail_pca_0",
-      "thumbnail_pca_1",
-      "thumbnail_pca_2",
-      "thumbnail_pca_3",
-      "thumbnail_pca_4",
-      "thumbnail_pca_5",
-      "thumbnail_pca_6",
-      "thumbnail_pca_7"
-    ],
-    "validity_note": {
-      "follower_buckets_validated": [
-        "100K-1M",
-        "over 1M"
-      ],
-      "features_used": [
-        "media_type",
-        "caption_length",
-        "hashtag_count",
-        "caption_pca_8dim",
-        "thumbnail_pca_8dim"
-      ],
-      "unvalidated_signals": [
-        "Under-100K creator predictions are not validated",
-        "Only applicable when a draft image is supplied"
-      ]
-    },
-    "trained_at": "2026-11-03T17:45:59.868495"
-  },
-  {
-    "id": "model-v_20261103_164036",
-    "model_type": "global",
-    "version": "v_20261103_164036",
-    "algorithm": "lightgbm_deviation",
-    "status": "experimental",
-    "is_provisional": false,
-    "snapshot_id": "2026-11-03-clean-v2",
-    "artifact_path": "global/v_20261103_164036/model.joblib",
-    "metrics": {
-      "mae": 1.049038975610495,
-      "mae_prev10": 1.1001437704060577,
-      "mae_delta": 0.05854694193553958,
-      "mae_delta_ci_95": [
-        0.04787460005034356,
-        0.07067048608108452
-      ],
-      "content_only_within_creator_spearman": 0.12374607100558715,
-      "content_only_spearman_ci_95": [
-        0.09079349394446473,
-        0.15864299496769801
-      ],
-      "content_only_shuff_floor_95": 0.019578777376783207
-    },
-    "feature_names": [
-      "media_image",
-      "media_reel",
-      "media_video",
-      "media_carousel",
-      "hour_sin",
-      "hour_cos",
-      "post_weekday",
-      "caption_length",
-      "hashtag_count",
-      "prev_10_std",
-      "prev_3_mean",
-      "num_prior_posts",
-      "days_since_prev",
-      "has_history"
-    ],
-    "training_rows_count": 5812,
-    "creators_count": 773,
-    "personal_models_count": 0,
-    "trained_at": "2026-11-03T16:40:36.861355",
-    "account_handle": null,
-    "validity_note": {
-      "follower_buckets_validated": [
-        "100K-1M",
-        "over 1M"
-      ],
-      "features_used": [
-        "media_image",
-        "media_reel",
-        "media_video",
-        "media_carousel",
-        "hour_sin",
-        "hour_cos",
-        "post_weekday",
-        "caption_length",
-        "hashtag_count",
-        "prev_10_std",
-        "prev_3_mean",
-        "num_prior_posts",
-        "days_since_prev",
-        "has_history"
-      ],
-      "unvalidated_signals": [
-        "Level predictions for under-100K accounts carry wide uncertainty intervals and are unvalidated",
-        "Content signals explain incremental deviation from trailing history (-0.0266 MAE paired delta)"
-      ]
-    },
-    "notes": "Demoted from production to experimental: failed protocol validation against best-format baseline."
-  },
-  {
-    "id": "model-v_20261103_154510",
-    "model_type": "global",
-    "version": "v_20261103_154510",
-    "algorithm": "lightgbm_deviation",
-    "snapshot_id": "2026-11-03-clean",
-    "artifact_path": "global/v_20261103_154510/model.joblib",
-    "metrics": {
-      "mae": 1.0928172940241574,
-      "r2": 0.41935292686668435,
-      "pooled_spearman": 0.6532773367188208,
-      "mean_creator_spearman": -0.03031420473528642,
-      "spearman_ci_95": [
-        -0.061068223056497555,
-        0.0012106040463785801
-      ]
-    },
-    "feature_importances": {
-      "media_image": 6,
-      "media_reel": 0,
-      "media_video": 20,
-      "media_carousel": 33,
-      "hour_sin": 1,
-      "hour_cos": 0,
-      "post_weekday": 3,
-      "caption_length": 65,
-      "hashtag_count": 3,
-      "prev_10_std": 56,
-      "prev_3_mean": 90,
-      "num_prior_posts": 20,
-      "days_since_prev": 40,
-      "has_history": 3
-    },
-    "feature_names": [
-      "media_image",
-      "media_reel",
-      "media_video",
-      "media_carousel",
-      "hour_sin",
-      "hour_cos",
-      "post_weekday",
-      "caption_length",
-      "hashtag_count",
-      "prev_10_std",
-      "prev_3_mean",
-      "num_prior_posts",
-      "days_since_prev",
-      "has_history"
-    ],
-    "training_rows_count": 5957,
-    "creators_count": 782,
-    "personal_models_count": 0,
-    "trained_at": "2026-11-03T15:45:10.602454",
-    "account_handle": null,
-    "status": "provisional",
-    "is_provisional": true
-  },
-  {
     "id": "model-v_20261101_201729",
     "model_type": "global",
     "version": "v_20261101_201729",
     "algorithm": "ridge",
-    "artifact_path": "global/v_20261101_201729/model.joblib",
+    "artifact_path": "global_v_20261101_201729.joblib",
     "metrics": {
       "mae": 0.01330322882047876,
       "r2": -16.499322242490685,
@@ -437,16 +386,17 @@
     "feature_importances": {},
     "training_rows_count": 12,
     "trained_at": "2026-11-01T20:20:00.000Z",
-    "account_handle": null,
     "status": "provisional",
-    "is_provisional": true
+    "is_provisional": true,
+    "account_handle": null,
+    "accounts": null
   },
   {
     "id": "model-v_20261101_201603",
     "model_type": "global",
     "version": "v_20261101_201603",
     "algorithm": "ridge",
-    "artifact_path": "global/v_20261101_201603/model.joblib",
+    "artifact_path": "global_v_20261101_201603.joblib",
     "metrics": {
       "mae": 0.014273925323760315,
       "r2": -10.199182150956016,
@@ -455,16 +405,17 @@
     "feature_importances": {},
     "training_rows_count": 8,
     "trained_at": "2026-11-01T20:20:00.000Z",
-    "account_handle": null,
     "status": "provisional",
-    "is_provisional": true
+    "is_provisional": true,
+    "account_handle": null,
+    "accounts": null
   },
   {
     "id": "model-v_20261101_202959",
     "model_type": "global",
     "version": "v_20261101_202959",
     "algorithm": "ridge",
-    "artifact_path": "global/v_20261101_202959/model.joblib",
+    "artifact_path": "global_v_20261101_202959.joblib",
     "metrics": {
       "mae": 0.01330322882047876,
       "r2": -16.499322242490685,
@@ -473,8 +424,9 @@
     "feature_importances": {},
     "training_rows_count": 12,
     "trained_at": "2026-11-01T20:20:00.000Z",
-    "account_handle": null,
     "status": "provisional",
-    "is_provisional": true
+    "is_provisional": true,
+    "account_handle": null,
+    "accounts": null
   }
 ]

@@ -9,7 +9,7 @@
 
 | Requirement ID | Description | Status | Verification Evidence / Test Script Output |
 | :--- | :--- | :--- | :--- |
-| **FR-01** | User Registration with email & password | **Verified** | Clerk / Supabase Auth registration routes at `/sign-up`, integrated with Next.js App Router. Form validation active in `apps/web/src/app/sign-up`. |
+| **FR-01** | User Registration with email & password | **Verified** | Clerk registration routes at `/sign-up`, integrated with Next.js App Router. Form validation active in `apps/web/src/app/sign-up`. |
 | **FR-02** | OAuth 2.0 Third-Party Login (Google) | **Verified** | Clerk social OAuth authentication configured in `apps/web/src/app/layout.tsx` (`<SignInButton>`, `<SignUpButton>`). |
 | **FR-03** | Email Verification Enforcement | **Verified** | Clerk automated email verification token delivery; unverified sessions cannot access protected routes. |
 | **FR-04** | Password Reset via Secure Link | **Verified** | Clerk time-limited password reset tokens and email workflow. |

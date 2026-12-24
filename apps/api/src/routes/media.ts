@@ -2,72 +2,48 @@ import { Router, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { config } from '../config.js';
-import { getSupabaseAdmin } from '../lib/supabase.js';
 
 export const mediaRouter = Router();
 
 // GET /api/media/signed-url?path=...
-mediaRouter.get('/signed-url', async (req: Request, res: Response) => {
+// Media is served from local storage, so the "signed" URL is just the local image route.
+mediaRouter.get('/signed-url', (req: Request, res: Response) => {
   const filePath = req.query.path as string;
   if (!filePath) {
     return res.status(400).json({ error: 'Query parameter "path" is required' });
   }
-
-  const supabase = getSupabaseAdmin();
-  const { data, error } = await supabase.storage
-    .from('post-media')
-    .createSignedUrl(filePath, 3600); // 1 hour
-
-  if (error || !data) {
-    return res.status(404).json({ error: error?.message || 'Could not create signed URL' });
+  if (!resolveMediaPath(filePath)) {
+    return res.status(404).json({ error: 'Media file not found' });
   }
-
-  return res.json({ signedUrl: data.signedUrl });
+  return res.json({ signedUrl: `${config.apiUrl}/api/media/image?path=${encodeURIComponent(filePath)}` });
 });
 
+/** Absolute path inside storage/post-media, or null for traversal attempts / missing files. */
+function resolveMediaPath(filePath: string): string | null {
+  const baseDir = path.resolve(config.localStorageDir, 'post-media');
+  const localFile = path.resolve(baseDir, filePath);
+  if (!localFile.startsWith(baseDir + path.sep)) return null;
+  return fs.existsSync(localFile) && fs.statSync(localFile).isFile() ? localFile : null;
+}
+
 // GET /api/media/image?path=...
-// Streams media file from local storage first, then private post-media Supabase bucket
+// Streams a media file from local storage (storage/post-media)
 mediaRouter.get('/image', async (req: Request, res: Response) => {
   const filePath = req.query.path as string;
   if (!filePath) {
     return res.status(400).send('Query parameter "path" is required');
   }
 
-  // 1. Check local filesystem storage (with path traversal security)
-  const baseDir = path.resolve(config.localStorageDir, 'post-media');
-  const localFile = path.resolve(baseDir, filePath);
-  if (localFile.startsWith(baseDir) && fs.existsSync(localFile)) {
-    const stat = fs.statSync(localFile);
-    if (stat.isFile()) {
-      const ext = path.extname(localFile).toLowerCase();
-      const mime =
-        ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
-      res.setHeader('Content-Type', mime);
-      res.setHeader('Content-Length', stat.size);
-      res.setHeader(
-        'Cache-Control',
-        'public, max-age=86400, stale-while-revalidate=604800'
-      );
-      return fs.createReadStream(localFile).pipe(res);
-    }
-  }
-
-  // 2. Fallback to Supabase Storage
-  try {
-    const supabase = getSupabaseAdmin();
-    const { data, error } = await supabase.storage.from('post-media').download(filePath);
-
-    if (error || !data) {
-      return res.status(404).send('Image not found in post-media storage');
-    }
-
-    const buffer = Buffer.from(await data.arrayBuffer());
-    res.setHeader('Content-Type', data.type || 'image/jpeg');
-    res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
-    return res.send(buffer);
-  } catch {
+  const localFile = resolveMediaPath(filePath);
+  if (!localFile) {
     return res.status(404).send('Image not found in post-media storage');
   }
+  const ext = path.extname(localFile).toLowerCase();
+  const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+  res.setHeader('Content-Type', mime);
+  res.setHeader('Content-Length', fs.statSync(localFile).size);
+  res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+  return fs.createReadStream(localFile).pipe(res);
 });
 
 // GET /api/media/avatar?handle=...

@@ -26,21 +26,22 @@ docker compose up --build
 ### Step 1: Dashboard (`http://localhost:3000/dashboard`)
 * **Mode**: Stored Normalized Data (5,863 real posts across 1,250 creators in `storage/posts/`).
 * **Actions**:
-  1. Open `http://localhost:3000/dashboard?handle=cristiano`.
-  2. View KPI cards (Total Posts: 60, Engagement Rate: 2.76%, Dominant Format: Video/Reel).
+  1. Open `http://localhost:3000/dashboard?handle=biilalsphotography` (the same profile is selected automatically for a new offline demo session).
+  2. View the stored photography profile, its post metrics, and the Audience tab.
   3. Inspect Engagement Heatmap (Day × Hour) and Historical Posts Grid.
   4. Click **Download CSV Export** button.
 * **Expected Output**:
-  - Browser downloads `cristiano_metrics_export.csv`.
-  - Exactly 60 data rows matching stored posts on disk (verified by `scripts/test_csv_export_count.ts`).
+  - Browser downloads `biilalsphotography_metrics_export.csv`.
+  - Export rows match the stored posts on disk.
+  - The Audience tab displays age/gender and geography charts using clearly marked illustrative demo data. These values are synthetic, are not measured for this account, and are not retrieved from Meta.
 
 ---
 
 ### Step 2: AI Recommendations & Trend Crossover (`http://localhost:3000/recommendations`)
 * **Mode**: Hybrid (Live Google Search Trends RSS + Localized LLM / Deterministic Generator).
 * **Actions**:
-  1. Navigate to `/recommendations?handle=cristiano`.
-  2. View 3 crafted post recommendations bridging live Google Trends with Cristiano's athletic/discipline niche.
+  1. Navigate to `/recommendations?handle=biilalsphotography`.
+  2. View post recommendations tailored to the photography profile and its available content.
   3. Inspect the **Dominant Format Recommendation** card (`reel` / +28.0% lift).
   4. Click **Accept** or **Reject** on a recommendation card.
 * **Expected Output**:
@@ -117,6 +118,7 @@ docker compose up --build
 | Component | In Mock / Offline Mode | In Live Mode | Evidence Script |
 | :--- | :--- | :--- | :--- |
 | **Instagram / Facebook Graph API** | Stored profiles & posts (`storage/`) | Meta Graph API v19 container creation | `test_publishing_bench_and_retry.ts` |
+| **Audience demographics** | Explicitly labeled illustrative fixture for `@biilalsphotography` | Official Meta audience insights | `apps/api/src/routes/accounts.ts` |
 | **Token Security** | AES-256-GCM encrypted in `storage/tokens/` | AES-256-GCM encrypted at rest | `test_token_encryption.ts` |
 | **Email Digests** | Logged to console / Local SMTP Sink (`net.createServer`) | Resend / SMTP server | `test_email_smtp_sink.ts` |
 | **LLM Generations** | Deterministic trend adapter + template generator | Google Gemini API (`AIzaSy...`) | `benchmark_caption_latency.ts` |

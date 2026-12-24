@@ -1,112 +1,95 @@
+"""Training data from local scraped storage (storage/profiles, storage/posts)."""
+
+import json
 import os
-from supabase import create_client, Client
-from config import SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
+from pathlib import Path
+from config import LOCAL_STORAGE_DIR
 import pandas as pd
 
-_client: Client = None
+def _clean_handle(handle: str) -> str:
+    h = (handle or "").lower().replace("@", "").strip()
+    return h if h and Path(h).name == h and "\\" not in h else ""
 
-def get_supabase() -> Client:
-    global _client
-    if _client is None:
-        if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
-            raise ValueError("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set.")
-        _client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
-    return _client
+
+def _int_or_none(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def load_local_rows(handles: list = None) -> list:
+    """Posts from local scraped storage (storage/posts + storage/profiles)."""
+    posts_dir = Path(LOCAL_STORAGE_DIR) / "posts"
+    profiles_dir = Path(LOCAL_STORAGE_DIR) / "profiles"
+    names = [_clean_handle(h) for h in handles] if handles else [p.stem for p in posts_dir.glob("*.json")]
+    rows = []
+    for handle in filter(None, names):
+        try:
+            profile = json.loads((profiles_dir / f"{handle}.json").read_text(encoding="utf-8"))
+            posts = json.loads((posts_dir / f"{handle}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(profile, dict) or not isinstance(posts, list):
+            continue
+        followers = _int_or_none(profile.get("followers_count") or profile.get("followersCount"))
+        if not followers or followers <= 0:
+            continue
+        for post in posts:
+            if not isinstance(post, dict) or not post.get("shortcode"):
+                continue
+            likes = _int_or_none(post.get("likesCount", post.get("likes_count")))
+            comments = _int_or_none(post.get("commentsCount", post.get("comments_count")))
+            if likes is None or comments is None:
+                continue
+            rows.append({
+                "post_id": post.get("id") or f"local-{handle}-{post['shortcode']}",
+                "account_id": handle,
+                "handle": handle,
+                "shortcode": post["shortcode"],
+                "media_type": post.get("mediaType") or post.get("media_type") or "image",
+                "caption": post.get("caption") or "",
+                "hashtags": post.get("hashtags") or [],
+                "mentions": post.get("mentions") or [],
+                "posted_at": post.get("postedAt") or post.get("posted_at"),
+                "carousel_size": post.get("carouselSize") or post.get("carousel_size") or 0,
+                "likes_count": likes,
+                "comments_count": comments,
+                "followers_count": followers,
+                "target_engagement_rate": float(likes + comments) / float(followers),
+            })
+    return rows
+
 
 def fetch_training_data(handle: str = None) -> pd.DataFrame:
-    supabase = get_supabase()
+    """Training rows from local scraped storage, deduplicated by shortcode.
 
-    acc_query = supabase.table("accounts").select("id, handle, followers_count")
-    if handle:
-        acc_query = acc_query.eq("handle", handle.lower().replace("@", ""))
-    
-    acc_res = acc_query.execute()
-    accounts = acc_res.data or []
-    if not accounts:
+    `account_id` is the handle, so cross-validation groups each creator together.
+    """
+    clean = _clean_handle(handle) if handle else None
+    if handle and not clean:
         return pd.DataFrame()
-
-    acc_map = {a["id"]: a for a in accounts}
-    account_ids = list(acc_map.keys())
-
-    post_res = (
-        supabase.table("posts")
-        .select("id, account_id, shortcode, media_type, caption, hashtags, mentions, posted_at, carousel_size")
-        .in_("account_id", account_ids)
-        .execute()
-    )
-    posts = post_res.data or []
-    if not posts:
+    rows = load_local_rows([clean] if clean else None)
+    if not rows:
         return pd.DataFrame()
+    df = pd.DataFrame(rows).drop_duplicates(subset=["shortcode"], keep="last")
+    return df.reset_index(drop=True)
 
-    post_ids = [p["id"] for p in posts]
 
-    snap_res = (
-        supabase.table("post_snapshots")
-        .select("post_id, likes_count, comments_count, views_count, collected_at")
-        .in_("post_id", post_ids)
-        .order("collected_at", desc=True)
-        .execute()
-    )
-    snaps = snap_res.data or []
-    
-    snap_map = {}
-    for s in snaps:
-        if s["post_id"] not in snap_map:
-            snap_map[s["post_id"]] = s
-
-    rows = []
-    for p in posts:
-        s = snap_map.get(p["id"])
-        if not s:
-            continue
-
-        likes = s.get("likes_count")
-        comments = s.get("comments_count")
-        acc = acc_map.get(p["account_id"], {})
-        followers = acc.get("followers_count")
-
-        if likes is None or comments is None or followers is None or followers <= 0:
-            continue
-
-        engagement_rate = float(likes + comments) / float(followers)
-
-        rows.append({
-            "post_id": p["id"],
-            "account_id": p["account_id"],
-            "handle": acc.get("handle"),
-            "shortcode": p["shortcode"],
-            "media_type": p.get("media_type") or "image",
-            "caption": p.get("caption") or "",
-            "hashtags": p.get("hashtags") or [],
-            "mentions": p.get("mentions") or [],
-            "posted_at": p.get("posted_at"),
-            "carousel_size": p.get("carousel_size") or 0,
-            "likes_count": likes,
-            "comments_count": comments,
-            "views_count": s.get("views_count"),
-            "followers_count": followers,
-            "target_engagement_rate": engagement_rate
-        })
-
-    return pd.DataFrame(rows)
-
-def upload_model_artifact(local_file_path: str, storage_path: str) -> str:
-    supabase = get_supabase()
-    with open(local_file_path, "rb") as f:
-        file_bytes = f.read()
-        try:
-            supabase.storage.from_("model-artifacts").upload(
-                storage_path,
-                file_bytes,
-                file_options={"upsert": "true", "content-type": "application/octet-stream"}
-            )
-        except Exception as e:
-            print(f"[storage] Artifact upload notice: {e}")
-    return storage_path
-
-def download_model_artifact(storage_path: str, local_file_path: str):
-    supabase = get_supabase()
-    data = supabase.storage.from_("model-artifacts").download(storage_path)
-    os.makedirs(os.path.dirname(local_file_path), exist_ok=True)
-    with open(local_file_path, "wb") as f:
-        f.write(data)
+def creator_history(handle: str) -> dict:
+    """What prediction needs about a creator: followers, past engagement, last post time."""
+    df = fetch_training_data(handle)
+    profile_followers = None
+    try:
+        profile = json.loads((Path(LOCAL_STORAGE_DIR) / "profiles" / f"{_clean_handle(handle)}.json").read_text(encoding="utf-8"))
+        profile_followers = _int_or_none(profile.get("followers_count") or profile.get("followersCount"))
+    except (OSError, ValueError):
+        pass
+    if df.empty:
+        return {"followers": profile_followers, "engagement_rates": [], "last_posted_at": None}
+    dates = pd.to_datetime(df["posted_at"], errors="coerce", utc=True).dropna()
+    return {
+        "followers": int(df["followers_count"].iloc[-1]) or profile_followers,
+        "engagement_rates": df["target_engagement_rate"].astype(float).tolist(),
+        "last_posted_at": dates.max() if len(dates) else None,
+    }
