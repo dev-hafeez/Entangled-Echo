@@ -1,22 +1,25 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { Suspense, useState, useEffect, useMemo, useRef } from 'react';
 import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useUser } from '@clerk/nextjs';
 import { api, API_BASE } from '@/lib/api';
+import { formatCompactNumber } from '@/lib/format';
+import dynamic from 'next/dynamic';
+
+// recharts is large; load the charts only when the dashboard renders them.
+const chartFallback = () => <div className="h-full w-full animate-pulse rounded-lg bg-[#f5f8f3]" />;
+const PerformanceChart = dynamic(() => import('@/components/dashboard/DashboardCharts').then((m) => m.PerformanceChart), {
+  ssr: false,
+  loading: chartFallback,
+});
+const AudienceChart = dynamic(() => import('@/components/dashboard/DashboardCharts').then((m) => m.AudienceChart), {
+  ssr: false,
+  loading: chartFallback,
+});
 import {
-  ResponsiveContainer,
-  AreaChart,
-  Area,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid,
-  BarChart,
-  Bar,
-} from 'recharts';
-import {
-  Sparkles,
+  Lightbulb,
   CheckCircle2,
   AlertCircle,
   Loader2,
@@ -24,10 +27,8 @@ import {
   HelpCircle,
   Instagram,
   Facebook,
-  Brain,
   Layers,
   ArrowUpRight,
-  RefreshCw,
   Heart,
   MessageCircle,
   Users,
@@ -41,7 +42,10 @@ import {
   Camera,
   Video,
   Target,
-  Clock,
+  RefreshCw,
+  Link2,
+  Activity,
+  Check,
 } from 'lucide-react';
 
 function ProfileAvatar({
@@ -172,8 +176,11 @@ function PostThumbnail({
   );
 }
 
-export default function DashboardPage() {
+function DashboardPageContent() {
   const { user, isLoaded } = useUser();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const sessionVersion = useRef(0);
 
   // Onboarding modal state
   const [showModal, setShowModal] = useState(false);
@@ -181,8 +188,11 @@ export default function DashboardPage() {
   const [accountInput, setAccountInput] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [processStep, setProcessStep] = useState<
-    'idle' | 'scraping' | 'analyzing_niche' | 'training_model' | 'completed'
+    'idle' | 'preparing' | 'analyzing_niche' | 'training_model' | 'completed'
   >('idle');
+  const [setupGoal, setSetupGoal] = useState('grow_audience');
+  const [setupLanguage, setSetupLanguage] = useState('English');
+  const [setupAccountType, setSetupAccountType] = useState('creator');
   const [processLogs, setProcessLogs] = useState<string[]>([]);
   const [modalError, setModalError] = useState<string | null>(null);
 
@@ -195,13 +205,14 @@ export default function DashboardPage() {
   const [loadingDashboard, setLoadingDashboard] = useState(true);
   const [isBackgroundScraping, setIsBackgroundScraping] = useState(false);
   const [backgroundCount, setBackgroundCount] = useState<number>(0);
+  const [isSyncingLatest, setIsSyncingLatest] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Tab navigation: 'overview' | 'audience' | 'competitors'
   const [activeTab, setActiveTab] = useState<'overview' | 'audience' | 'competitors'>('overview');
 
   // FR-30 Audience Breakdown state
   const [audience, setAudience] = useState<any>(null);
-  const [loadingAudience, setLoadingAudience] = useState(false);
 
   // FR-32 Competitor Analysis state
   const [competitors, setCompetitors] = useState<any[]>([]);
@@ -213,21 +224,23 @@ export default function DashboardPage() {
   const [connectionMethod, setConnectionMethod] = useState<'handle' | 'graph_api'>('handle');
   const [graphTokenInput, setGraphTokenInput] = useState('');
   const [graphAccountIdInput, setGraphAccountIdInput] = useState('');
-  const [isValidatingToken, setIsValidatingToken] = useState(false);
 
   // Notification unread count (FR-33)
   const [unreadNotifCount, setUnreadNotifCount] = useState<number>(0);
 
-  // Background auto-refresher when scraping is ongoing
+  // Background auto-refresher while account insights are syncing
   useEffect(() => {
     if (!activeHandle) return;
 
+    const expectedSessionVersion = sessionVersion.current;
+    let cancelled = false;
     let intervalId: NodeJS.Timeout;
-    const pollInterval = 3000; // Check every 3 seconds for newly scraped posts
+    const pollInterval = 3000; // Check every 3 seconds for newly synced posts
 
     const checkBackgroundProgress = async () => {
       try {
         const jobsRes = await api.getJobs({ limit: 5 });
+        if (cancelled || expectedSessionVersion !== sessionVersion.current) return;
         const target = activeHandle.toLowerCase().replace(/^@/, '');
         const currentJob = jobsRes?.jobs?.find((j: any) => {
           const norm = (j.normalized_handle || '').toLowerCase().replace(/^@/, '');
@@ -239,12 +252,14 @@ export default function DashboardPage() {
           setIsBackgroundScraping(true);
           setBackgroundCount(currentJob.progress_detailed || 0);
 
-          // Silently refresh posts & profile data as new posts are committed to disk
+          // Silently refresh posts and profile data as new insights become available
           const freshPosts = await api.getAccountPosts(activeHandle).catch(() => null);
+          if (cancelled || expectedSessionVersion !== sessionVersion.current) return;
           if (freshPosts?.posts && freshPosts.posts.length > 0) {
             setPosts(freshPosts.posts);
           }
           const freshAcc = await api.getAccount(activeHandle).catch(() => null);
+          if (cancelled || expectedSessionVersion !== sessionVersion.current) return;
           if (freshAcc?.account) {
             setProfile(freshAcc.account);
           }
@@ -253,8 +268,10 @@ export default function DashboardPage() {
             setIsBackgroundScraping(false);
             // Final reload of posts & calibrated model
             const freshPosts = await api.getAccountPosts(activeHandle).catch(() => null);
+            if (cancelled || expectedSessionVersion !== sessionVersion.current) return;
             if (freshPosts?.posts) setPosts(freshPosts.posts);
             const modelsRes = await api.getModels().catch(() => null);
+            if (cancelled || expectedSessionVersion !== sessionVersion.current) return;
             if (modelsRes?.models) {
               const found = modelsRes.models.find(
                 (m: any) =>
@@ -266,6 +283,7 @@ export default function DashboardPage() {
 
             // Calibrate full NicheIQ now that all posts are detailed
             const nicheRes = await api.analyzeNiche(activeHandle).catch(() => null);
+            if (cancelled || expectedSessionVersion !== sessionVersion.current) return;
             if (nicheRes?.nicheData) {
               setNicheData(nicheRes.nicheData);
               if (user?.id) {
@@ -285,51 +303,75 @@ export default function DashboardPage() {
     };
 
     intervalId = setInterval(checkBackgroundProgress, pollInterval);
-    return () => clearInterval(intervalId);
+    return () => {
+      cancelled = true;
+      clearInterval(intervalId);
+    };
   }, [activeHandle, isBackgroundScraping]);
 
   // Check if user has an associated handle in database or localStorage
   useEffect(() => {
-    if (!isLoaded || !user) return;
+    const currentSessionVersion = ++sessionVersion.current;
+    let cancelled = false;
+
+    setActiveHandle('');
+    setProfile(null);
+    setPosts([]);
+    setNicheData(null);
+    setPersonalModel(null);
+    setAudience(null);
+    setIsBackgroundScraping(false);
+    setBackgroundCount(0);
+    setSyncMessage(null);
+    setCompetitors([]);
+    setUnreadNotifCount(0);
+    setShowModal(false);
+
+    if (!isLoaded) return () => { cancelled = true; };
+    if (!user) {
+      setLoadingDashboard(false);
+      return () => { cancelled = true; };
+    }
 
     const resolveUserSession = async () => {
-      // 0. Check URL query param ?handle=...
-      const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
-      const queryHandle = urlParams?.get('handle');
-      if (queryHandle) {
-        const cleanQ = queryHandle.toLowerCase().replace(/^@/, '').trim();
-        setActiveHandle(cleanQ);
-        if (user?.id) localStorage.setItem(`ee_handle_${user.id}`, cleanQ);
-        loadCreatorDashboard(cleanQ);
-        return;
-      }
+      setLoadingDashboard(true);
 
-      // 1. Try server-side linked user profile
+      // Resolve the authenticated user's server profile, with their own browser cache as fallback.
       const serverProfile = await api.getUserProfile(user.id).catch(() => null);
+      if (cancelled || currentSessionVersion !== sessionVersion.current) return;
       if (serverProfile?.profile?.handle) {
         const h = serverProfile.profile.handle;
         setActiveHandle(h);
         if (serverProfile.profile.nicheData) setNicheData(serverProfile.profile.nicheData);
-        loadCreatorDashboard(h);
+        localStorage.setItem(`ee_handle_${user.id}`, h);
+        loadCreatorDashboard(h, false, currentSessionVersion);
         return;
       }
 
-      // 2. Fallback to localStorage
-      const storedHandle = localStorage.getItem(`ee_handle_${user.id}`);
-      if (storedHandle) {
-        setActiveHandle(storedHandle);
-        loadCreatorDashboard(storedHandle);
-      } else {
-        // Prompt popup for link/username
-        setShowModal(true);
-        setLoadingDashboard(false);
-      }
+      setLoadingDashboard(false);
+      setShowModal(true);
     };
 
     resolveUserSession();
+    return () => { cancelled = true; };
   }, [isLoaded, user]);
 
-  const loadCreatorDashboard = async (handle: string, isInstantTransition = false) => {
+  useEffect(() => {
+    if (!isLoaded || searchParams.get('change_account') !== '1') return;
+
+    setShowModal(true);
+    const nextParams = new URLSearchParams(searchParams.toString());
+    nextParams.delete('change_account');
+    const remainingQuery = nextParams.toString();
+    const cleanUrl = `${window.location.pathname}${remainingQuery ? `?${remainingQuery}` : ''}${window.location.hash}`;
+    router.replace(cleanUrl, { scroll: false });
+  }, [isLoaded, router, searchParams]);
+
+  const loadCreatorDashboard = async (
+    handle: string,
+    isInstantTransition = false,
+    expectedSessionVersion = sessionVersion.current
+  ) => {
     // Only show full-screen skeleton if profile is not already in memory/data
     if (!profile && !isInstantTransition) {
       setLoadingDashboard(true);
@@ -343,13 +385,14 @@ export default function DashboardPage() {
         api.getNiche(clean).catch(() => null),
         api.getModels().catch(() => null),
       ]);
+      if (expectedSessionVersion !== sessionVersion.current) return;
 
       if (accRes?.account) setProfile(accRes.account);
       if (postsRes?.posts) setPosts(postsRes.posts);
       if (nicheRes?.nicheData) {
         if (nicheRes.nicheData.posts_analyzed === 0 && (postsRes?.posts?.length || 0) > 0) {
           api.analyzeNiche(clean).then((fresh) => {
-            if (fresh?.nicheData) setNicheData(fresh.nicheData);
+            if (expectedSessionVersion === sessionVersion.current && fresh?.nicheData) setNicheData(fresh.nicheData);
           }).catch(() => {});
         } else {
           setNicheData(nicheRes.nicheData);
@@ -369,20 +412,124 @@ export default function DashboardPage() {
       }
 
       // Pre-load audience demographics for the active creator (FR-30)
+      setAudience(null);
       api.getAudience(clean).then((res) => {
-        if (res?.audience) setAudience(res.audience);
+        if (expectedSessionVersion === sessionVersion.current) setAudience(res?.audience || null);
       }).catch(() => {});
 
       // Fetch unread notifications count (FR-33)
       if (user?.id) {
         api.getNotifications(user.id).then((nRes) => {
-          if (nRes?.unreadCount !== undefined) setUnreadNotifCount(nRes.unreadCount);
+          if (expectedSessionVersion === sessionVersion.current && nRes?.unreadCount !== undefined) {
+            setUnreadNotifCount(nRes.unreadCount);
+          }
         }).catch(() => {});
       }
     } catch (e) {
       console.error('Error loading creator dashboard:', e);
     } finally {
-      setLoadingDashboard(false);
+      if (expectedSessionVersion === sessionVersion.current) setLoadingDashboard(false);
+    }
+  };
+
+  const handleSyncLatestPosts = async () => {
+    if (!activeHandle || isSyncingLatest) return;
+
+    const cleanHandle = activeHandle.toLowerCase().replace(/^@/, '').trim();
+    const previousPostCodes = new Set(posts.map((post) => post.shortcode).filter(Boolean));
+    setIsSyncingLatest(true);
+    setSyncMessage(null);
+
+    try {
+      const currentJobs = await api.getJobs({ search: cleanHandle, limit: 100 });
+      const activeJob = currentJobs?.jobs?.find((job: any) => {
+        const jobHandle = (job.normalized_handle || job.target_input || '').toLowerCase().replace(/^@/, '');
+        return jobHandle === cleanHandle && ['queued', 'running'].includes(job.status);
+      });
+
+      let jobId = activeJob?.id;
+      if (!jobId) {
+        const scrapeResult = await api.startScrape([cleanHandle], 60, true);
+        jobId = scrapeResult?.jobs?.[0]?.id;
+      }
+      if (!jobId) {
+        throw new Error('The scrape was queued, but no job ID was returned to track its progress.');
+      }
+
+      let completedJob: any;
+      while (!completedJob) {
+        const jobsResult = await api.getJobs({ search: cleanHandle, limit: 100 });
+        const job = jobsResult?.jobs?.find((item: any) => item.id === jobId);
+
+        if (job && ['done', 'partial', 'failed', 'cancelled'].includes(job.status)) {
+          completedJob = job;
+          break;
+        }
+
+        const progress = job?.progress_detailed ?? 0;
+        setSyncMessage({
+          type: 'success',
+          text: job?.status === 'running'
+            ? `Fetching latest posts... ${progress} processed`
+            : 'Latest-post sync is queued...',
+        });
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+      }
+
+      if (completedJob.status === 'failed' || completedJob.status === 'cancelled') {
+        throw new Error(completedJob.error || completedJob.failure_reason || 'The latest-post sync did not complete.');
+      }
+
+      const [freshAccount, freshPosts] = await Promise.all([
+        api.getAccount(cleanHandle),
+        api.getAccountPosts(cleanHandle),
+      ]);
+      if (freshAccount?.account) setProfile(freshAccount.account);
+      if (freshPosts?.posts) setPosts(freshPosts.posts);
+
+      const addedPosts = (freshPosts?.posts || []).filter(
+        (post: any) => post.shortcode && !previousPostCodes.has(post.shortcode)
+      ).length;
+      const [nicheResult, modelResult] = await Promise.allSettled([
+        api.analyzeNiche(cleanHandle),
+        api.trainPersonalModel(cleanHandle),
+      ]);
+
+      if (nicheResult.status === 'fulfilled' && nicheResult.value?.nicheData) {
+        setNicheData(nicheResult.value.nicheData);
+      }
+      if (modelResult.status === 'fulfilled' && modelResult.value?.model) {
+        setPersonalModel(modelResult.value.model);
+      }
+
+      const refreshErrors: string[] = [];
+      if (modelResult.status === 'rejected') {
+        refreshErrors.push(`personal model: ${modelResult.reason?.message || 'Unknown error'}`);
+      }
+      if (nicheResult.status === 'rejected') {
+        refreshErrors.push(`niche insights: ${nicheResult.reason?.message || 'Unknown error'}`);
+      }
+
+      if (refreshErrors.length > 0) {
+        setSyncMessage({
+          type: 'error',
+          text: `Fetched ${addedPosts} new post${addedPosts === 1 ? '' : 's'}, but could not refresh ${refreshErrors.join(' and ')}.`,
+        });
+      } else {
+        setSyncMessage({
+          type: 'success',
+          text: addedPosts > 0
+            ? `Synced ${addedPosts} new post${addedPosts === 1 ? '' : 's'} and refreshed your personal model.`
+            : 'No new posts found. Your saved posts and personal model are up to date.',
+        });
+      }
+    } catch (error: any) {
+      setSyncMessage({
+        type: 'error',
+        text: error.message || 'Could not sync the latest posts.',
+      });
+    } finally {
+      setIsSyncingLatest(false);
     }
   };
 
@@ -433,8 +580,8 @@ export default function DashboardPage() {
 
     setModalError(null);
     setIsProcessing(true);
-    setProcessStep('scraping');
-    setProcessLogs(['Validating token with Meta Graph API v19...', 'Resolving Instagram Business Account...']);
+    setProcessStep('preparing');
+    setProcessLogs(['Checking your Meta account connection...', 'Preparing your Instagram workspace...']);
 
     try {
       const res = await api.connectGraphApi({
@@ -446,10 +593,19 @@ export default function DashboardPage() {
         throw new Error(res.error || 'Failed to connect via Graph API');
       }
 
-      setProcessLogs((prev) => [...prev, `Ingested ${res.postsCount} posts for @${res.handle}`, 'Profile successfully verified!']);
+      setProcessLogs((prev) => [...prev, `Connected ${res.postsCount} posts for @${res.handle}`, 'Profile successfully verified!']);
       setActiveHandle(res.handle);
       setProfile(res.profile);
-      if (user?.id) localStorage.setItem(`ee_handle_${user.id}`, res.handle);
+      if (user?.id) {
+        localStorage.setItem(`ee_handle_${user.id}`, res.handle);
+        api.saveUserProfile({
+          userId: user.id,
+          handle: res.handle,
+          languagePreference: setupLanguage,
+          accountType: setupAccountType,
+          growthGoal: setupGoal,
+        }).catch(() => {});
+      }
 
       const freshPosts = await api.getAccountPosts(res.handle).catch(() => null);
       if (freshPosts?.posts) setPosts(freshPosts.posts);
@@ -523,6 +679,9 @@ export default function DashboardPage() {
           api.saveUserProfile({
             userId: user.id,
             handle: cleanHandle,
+            languagePreference: setupLanguage,
+            accountType: setupAccountType,
+            growthGoal: setupGoal,
           }).catch(() => {});
         }
 
@@ -532,79 +691,95 @@ export default function DashboardPage() {
         return;
       }
 
-      // Profile is not yet in data: initiate instant progressive scraping
-      setProcessStep('scraping');
+      // Profile is not yet in the workspace: begin preparing the account
+      setProcessStep('preparing');
       setProcessLogs((prev) => [...prev, `Connecting to @${cleanHandle}...`]);
 
       // Count posts if available, otherwise request scrape
-      await api.startScrape([cleanHandle], 60, true);
+      const scrapeResult = await api.startScrape([cleanHandle], 60, true);
+      const scrapeJobId = scrapeResult?.jobs?.[0]?.id;
+      if (!scrapeJobId) {
+        throw new Error('The scrape was queued, but no job ID was returned to track its progress.');
+      }
 
       // Active progressive polling: unlock as soon as 3 posts are ready
       let scrapeUnlocked = false;
       let attempts = 0;
       const maxAttempts = 40;
+      let latestJob: any = null;
 
       while (!scrapeUnlocked && attempts < maxAttempts) {
         attempts++;
         await new Promise((r) => setTimeout(r, 800));
 
+        let freshAcc: any;
+        let freshPosts: any;
         try {
-          const [jobsRes, freshAcc, freshPosts] = await Promise.all([
-            api.getJobs({ limit: 5 }).catch(() => null),
+          const [jobsRes, accountRes, postsRes] = await Promise.all([
+            api.getJobs({ search: cleanHandle, limit: 100 }),
             api.getAccount(cleanHandle).catch(() => null),
             api.getAccountPosts(cleanHandle).catch(() => null),
           ]);
-
-          const target = cleanHandle.toLowerCase().replace(/^@/, '');
-          const matchingJob = jobsRes?.jobs?.find((j: any) => {
-            const norm = (j.normalized_handle || '').toLowerCase().replace(/^@/, '');
-            const targetInp = (j.target_input || '').toLowerCase().replace(/^@/, '');
-            return norm === target || targetInp === target;
-          });
-
-          const detailedCount = matchingJob?.progress_detailed || freshPosts?.posts?.length || 0;
-          if (detailedCount > 0) {
-            setProcessLogs((prev) => {
-              const msg = `Instant capture: ${detailedCount} post(s) detailed...`;
-              return prev[prev.length - 1] === msg ? prev : [...prev, msg];
-            });
-          }
-
-          // INSTANT UNLOCK: Once 3 posts are detailed (or all posts if account has fewer than 3), immediately open dashboard!
-          if (detailedCount >= 3 || (matchingJob?.status === 'done' && detailedCount > 0)) {
-            scrapeUnlocked = true;
-            if (freshAcc?.account) setProfile(freshAcc.account);
-            if (freshPosts?.posts) setPosts(freshPosts.posts);
-            setActiveHandle(cleanHandle);
-            if (user?.id) localStorage.setItem(`ee_handle_${user.id}`, cleanHandle);
-
-            // Close modal immediately so user doesn't wait
-            setIsProcessing(false);
-            setShowModal(false);
-            setLoadingDashboard(false);
-            setIsBackgroundScraping(true);
-
-            // NicheIQ and Personal Model calibration will automatically run when full scraping completes
-            api.trainPersonalModel(cleanHandle).then((trainRes) => {
-              if (trainRes?.model) setPersonalModel(trainRes.model);
-            }).catch(() => {});
-
-            return;
-          }
-
-          if (matchingJob?.status === 'failed') {
-            throw new Error(matchingJob.error || matchingJob.failure_reason || 'Scraping could not complete');
-          }
+          latestJob = jobsRes?.jobs?.find((job: any) => job.id === scrapeJobId) || latestJob;
+          freshAcc = accountRes;
+          freshPosts = postsRes;
         } catch (pollErr: any) {
           console.warn('Progressive poll error:', pollErr);
+          continue;
+        }
+
+        if (latestJob?.status === 'failed' || latestJob?.status === 'cancelled') {
+          throw new Error(latestJob.error || latestJob.failure_reason || 'Account preparation could not complete');
+        }
+
+        const detailedCount = latestJob?.progress_detailed || freshPosts?.posts?.length || 0;
+        if (detailedCount > 0) {
+          setProcessLogs((prev) => {
+            const msg = `Preparing insights for ${detailedCount} post${detailedCount === 1 ? '' : 's'}...`;
+            return prev[prev.length - 1] === msg ? prev : [...prev, msg];
+          });
+        }
+
+        if (detailedCount >= 3 || (['done', 'partial'].includes(latestJob?.status) && detailedCount > 0)) {
+          scrapeUnlocked = true;
+          if (freshAcc?.account) setProfile(freshAcc.account);
+          if (freshPosts?.posts) setPosts(freshPosts.posts);
+          setActiveHandle(cleanHandle);
+          if (user?.id) {
+            localStorage.setItem(`ee_handle_${user.id}`, cleanHandle);
+            api.saveUserProfile({
+              userId: user.id,
+              handle: cleanHandle,
+              languagePreference: setupLanguage,
+              accountType: setupAccountType,
+              growthGoal: setupGoal,
+            }).catch(() => {});
+          }
+
+          setIsProcessing(false);
+          setShowModal(false);
+          setLoadingDashboard(false);
+          setIsBackgroundScraping(true);
+
+          api.trainPersonalModel(cleanHandle).then((trainRes) => {
+            if (trainRes?.model) setPersonalModel(trainRes.model);
+          }).catch(() => {});
+
+          return;
+        }
+
+        if (['done', 'partial'].includes(latestJob?.status)) {
+          throw new Error('The scrape finished but returned no posts. Check that the Instagram profile is public and accessible.');
         }
       }
 
-      // If loop finishes without error, unlock dashboard
-      setIsProcessing(false);
-      setShowModal(false);
-      setLoadingDashboard(false);
-      loadCreatorDashboard(cleanHandle, true);
+      if (!scrapeUnlocked) {
+        throw new Error(
+          latestJob?.status === 'running'
+            ? 'The scrape is still running. Please check the job queue and try again shortly.'
+            : 'Timed out waiting for the scrape job to start. Please check the job queue and try again.'
+        );
+      }
     } catch (err: any) {
       console.error(err);
       setModalError(err.message || 'Error occurred during connection');
@@ -624,6 +799,14 @@ export default function DashboardPage() {
     followersCount > 0 && totalPosts > 0
       ? (((totalLikes + totalComments) / (followersCount * totalPosts)) * 100).toFixed(2)
       : '0.00';
+  const scoredPosts = posts
+    .map((post) => post.perf_score)
+    .filter((score) => score !== null && score !== undefined && score !== '')
+    .map(Number)
+    .filter((score) => Number.isFinite(score));
+  const avgPostScore = scoredPosts.length > 0
+    ? Math.round(scoredPosts.reduce((sum, score) => sum + score, 0) / scoredPosts.length)
+    : null;
 
   // Analytics Graph View Modes: 'absolute' (raw numbers) vs 'rate' (ER % of audience) vs 'reach'
   const [metricMode, setMetricMode] = useState<'engagement_rate' | 'absolute' | 'reach'>('engagement_rate');
@@ -656,98 +839,11 @@ export default function DashboardPage() {
       };
     });
 
-  // Dynamic formatting helper for numbers (1.2K, 3.4M, 1.0B) for layman readability
-  const formatCompactNumber = (num: number | null | undefined): string => {
-    if (num === null || num === undefined || isNaN(num)) return '0';
-    const abs = Math.abs(num);
-    if (abs >= 1_000_000_000) {
-      return (num / 1_000_000_000).toFixed(1).replace(/\.0$/, '') + 'B';
-    }
-    if (abs >= 1_000_000) {
-      return (num / 1_000_000).toFixed(1).replace(/\.0$/, '') + 'M';
-    }
-    if (abs >= 1_000) {
-      return (num / 1_000).toFixed(1).replace(/\.0$/, '') + 'K';
-    }
-    return num.toLocaleString();
-  };
 
   return (
     <div className="min-h-screen bg-[#fbfaf8] text-[#1b3026] pb-16">
-      {/* Top Bar with Profile Info & Quick Actions */}
-      <div className="border-b border-[#e3e8e1] bg-white sticky top-12 z-20 shadow-[0_1px_2px_rgba(27,48,38,0.03)]">
-        <div className="max-w-[1150px] mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex items-center justify-between gap-3 flex-wrap min-h-[48px]">
-          <div className="flex items-center space-x-3 flex-wrap gap-y-2">
-            <span className="font-bold text-base tracking-tight text-[#1b3026]">EntangledEcho</span>
-            {activeHandle && (
-              <div className="flex items-center space-x-1.5 bg-[#f0f4ee] border border-[#d8e0d5] px-2.5 py-0.5 rounded-full text-xs font-medium text-[#20372d]">
-                <Instagram className="w-3.5 h-3.5 text-[#285a49]" />
-                <span>@{activeHandle}</span>
-              </div>
-            )}
-            {nicheData?.niche && (
-              <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-[#eef6eb] text-[#285a49] border border-[#cbe2c5]">
-                <Sparkles className="w-3 h-3 text-[#285a49]" />
-                {nicheData.niche}
-              </span>
-            )}
-            {profile?.data_source === 'official_graph_api' && (
-              <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#eef6eb] text-[#285a49] border border-[#cbe2c5]">
-                <CheckCircle2 className="w-3 h-3 text-[#285a49]" />
-                Meta Graph API Verified
-              </span>
-            )}
-          </div>
+      <div className="max-w-[1536px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
 
-          <div className="flex items-center space-x-2.5 flex-wrap gap-y-2">
-            {activeHandle && (
-              <a
-                href={api.getCsvExportUrl(activeHandle)}
-                download={`${activeHandle}_metrics_export.csv`}
-                className="text-xs font-semibold text-white bg-[#20372d] border border-[#20372d] hover:bg-white hover:text-[#20372d] hover:border-[#20372d] px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49]"
-                title="Export posts and metrics to CSV (FR-31)"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Export CSV</span>
-              </a>
-            )}
-            <Link
-              href="/recommendations"
-              className="text-xs font-semibold text-white bg-[#20372d] border border-[#20372d] hover:bg-white hover:text-[#20372d] hover:border-[#20372d] px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49]"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>AI Recommendations</span>
-            </Link>
-            {isBackgroundScraping && (
-              <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-[#f0f4ee] text-[#20372d] text-xs font-mono border border-[#d8e0d5]">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#285a49]" />
-                <span>Live Ingestion: {posts.length} posts ({backgroundCount} detailed)...</span>
-              </div>
-            )}
-            <Link
-              href="/notifications"
-              className="relative p-2 rounded-lg text-[#55635a] hover:text-[#1b3026] hover:bg-[#f0f4ee] transition-colors border border-[#e3e8e1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49]"
-              title="Notifications & Alerts (FR-33)"
-            >
-              <Bell className="w-4 h-4" />
-              {unreadNotifCount > 0 && (
-                <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-[#20372d] text-[10px] font-bold text-white shadow">
-                  {unreadNotifCount}
-                </span>
-              )}
-            </Link>
-            <button
-              onClick={() => setShowModal(true)}
-              className="text-xs font-semibold text-white bg-[#20372d] border border-[#20372d] hover:bg-white hover:text-[#20372d] hover:border-[#20372d] px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49]"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              Switch Account
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div className="max-w-[1150px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
         {/* Loading Skeleton */}
         {loadingDashboard ? (
           <div className="py-24 flex flex-col items-center justify-center space-y-4">
@@ -756,145 +852,164 @@ export default function DashboardPage() {
           </div>
         ) : (
           <>
-            {/* Header Niche & Bio Card */}
-            <div className="p-6 rounded-xl border border-[#e3e8e1] bg-white shadow-sm flex flex-col md:flex-row md:items-start justify-between gap-6">
-              <div className="flex items-start gap-4 sm:gap-5 flex-1">
-                <ProfileAvatar
-                  url={profile?.avatar_url || profile?.avatarUrl || profile?.profile_pic_url}
-                  name={profile?.full_name || profile?.fullName}
-                  handle={activeHandle}
-                />
-                <div className="space-y-2 flex-1 min-w-0">
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-[#1b3026]">
-                      {profile?.full_name || profile?.fullName || (activeHandle ? `@${activeHandle}` : 'Creator')}
-                    </h2>
-                    {activeHandle && (
-                      <span className="text-xs text-[#55635a] font-mono">@{activeHandle}</span>
-                    )}
-                    <span className="text-[11px] bg-[#f0f4ee] text-[#285a49] border border-[#d8e0d5] font-mono px-2 py-0.5 rounded">
-                      {profile?.data_source === 'official_graph_api' ? 'Official Graph API Data' : 'Verified Public Analytics'}
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#748379]">Account overview</p>
+                <div className="mt-1 flex items-center gap-2.5">
+                  <h1 className="text-2xl font-bold tracking-tight text-[#1b3026]">Dashboard</h1>
+                  {activeHandle && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#d8e0d5] bg-[#f0f4ee] px-2.5 py-1 text-xs font-medium text-[#20372d]">
+                      <Instagram className="h-3.5 w-3.5 text-[#285a49]" />
+                      @{activeHandle}
                     </span>
-                    {nicheData?.language_preference && (
-                      <span className="text-xs bg-[#eef6eb] text-[#285a49] font-medium px-2.5 py-0.5 rounded-full border border-[#cbe2c5] flex items-center gap-1">
-                        <Globe className="w-3 h-3 text-[#285a49]" />
-                        Preferred Language: <strong>{nicheData.language_preference}</strong>
-                      </span>
-                    )}
-                  </div>
-
-                  <p className="text-sm text-[#55635a] max-w-2xl leading-relaxed">
-                    {profile?.biography ||
-                      profile?.bio ||
-                      nicheData?.summary ||
-                      'No bio yet'}
-                  </p>
-
-                  {/* Followers, Following, Posts Count row */}
-                  <div className="flex items-center gap-6 pt-2 text-xs text-[#55635a] flex-wrap">
-                    <span className="flex items-center gap-1.5">
-                      <strong className="font-bold text-base text-[#1b3026]">
-                        {formatCompactNumber(followersCount)}
-                      </strong>{' '}
-                      followers
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      <strong className="font-bold text-base text-[#1b3026]">
-                        {formatCompactNumber(profile?.following_count ?? profile?.followingCount ?? 0)}
-                      </strong>{' '}
-                      following
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      <strong className="font-bold text-base text-[#1b3026]">
-                        {formatCompactNumber(totalPosts)}
-                      </strong>{' '}
-                      posts
-                    </span>
-                  </div>
-
-                  {nicheData?.content_pillars && (
-                    <div className="flex flex-wrap gap-1.5 pt-2">
-                      {nicheData.content_pillars.map((pillar: string, i: number) => (
-                        <span
-                          key={i}
-                          className="text-xs px-2.5 py-0.5 rounded-md bg-[#f0f4ee] text-[#20372d] border border-[#d8e0d5] font-medium"
-                        >
-                          #{pillar}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {nicheData?.evidence_quotes && nicheData.evidence_quotes.length > 0 && (
-                    <div className="pt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-[#748379]">
-                      <span className="font-medium text-[#55635a]">Evidence from posts:</span>
-                      {nicheData.evidence_quotes.slice(0, 3).map((q: string, i: number) => (
-                        <span
-                          key={i}
-                          className="italic bg-[#f7f9f6] border border-[#e3e8e1] px-2 py-0.5 rounded text-[#55635a] truncate max-w-xs"
-                        >
-                          &ldquo;{q}&rdquo;
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Signals row without emoji */}
-                  {(nicheData?.dominant_format || nicheData?.engagement_level || nicheData?.posting_pattern || nicheData?.follower_tier) && (
-                    <div className="pt-2 flex flex-wrap gap-2 text-xs">
-                      {nicheData?.dominant_format && nicheData.dominant_format !== 'Insufficient data' && (
-                        <span className="bg-[#eef6eb] text-[#285a49] border border-[#cbe2c5] px-2.5 py-1 rounded-full font-medium flex items-center gap-1">
-                          <Video className="w-3 h-3 text-[#285a49]" />
-                          {nicheData.dominant_format}
-                        </span>
-                      )}
-                      {nicheData?.engagement_level && nicheData.engagement_level !== 'Insufficient data' && (
-                        <span className="bg-[#f0f4ee] text-[#20372d] border border-[#d8e0d5] px-2.5 py-1 rounded-full font-medium flex items-center gap-1">
-                          <TrendingUp className="w-3 h-3 text-[#285a49]" />
-                          {nicheData.engagement_level} Engagement
-                        </span>
-                      )}
-                      {nicheData?.confidence && (
-                        <span className="bg-[#eef6eb] text-[#285a49] border border-[#cbe2c5] px-2.5 py-1 rounded-full font-medium flex items-center gap-1">
-                          <Target className="w-3 h-3 text-[#285a49]" />
-                          {nicheData.confidence === 'high' ? 'High' : nicheData.confidence === 'medium' ? 'Medium' : nicheData.confidence === 'low' ? 'Low' : 'Calibrated'} Confidence
-                        </span>
-                      )}
-                      {nicheData?.posting_pattern && nicheData.posting_pattern !== 'Insufficient data' && (
-                        <span className="bg-[#f0f4ee] text-[#55635a] border border-[#e3e8e1] px-2.5 py-1 rounded-full font-medium flex items-center gap-1 truncate max-w-xs" title={nicheData.posting_pattern}>
-                          <Clock className="w-3 h-3 text-[#748379]" />
-                          {nicheData.posting_pattern.slice(0, 60)}{nicheData.posting_pattern.length > 60 ? '…' : ''}
-                        </span>
-                      )}
-                    </div>
                   )}
                 </div>
               </div>
 
-              {/* Personal Smart Predictor Badge */}
-              <div className="flex flex-col items-start md:items-end justify-center border-t md:border-t-0 md:border-l border-[#e3e8e1] pt-4 md:pt-0 md:pl-6 min-w-[200px]">
-                <div className="flex items-center gap-2 text-xs font-semibold text-[#1b3026]">
-                  <Brain className="w-4 h-4 text-[#285a49]" />
-                  <span>Smart Post Predictor</span>
+              <div className="flex items-center gap-2">
+                {activeHandle && (
+                  <button
+                    type="button"
+                    onClick={handleSyncLatestPosts}
+                    disabled={isSyncingLatest}
+                    title="Fetches up to 60 latest posts, merges them with your saved history, and refreshes your personal model."
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#d8e0d5] bg-white px-3 py-2 text-xs font-semibold text-[#20372d] transition-colors hover:border-[#20372d] hover:bg-[#f5f8f3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${isSyncingLatest ? 'animate-spin' : ''}`} />
+                    {isSyncingLatest ? 'Syncing posts...' : 'Sync latest posts'}
+                  </button>
+                )}
+                {activeHandle && (
+                  <button
+                    type="button"
+                    onClick={() => api.downloadCsvExport(activeHandle).catch((e) => alert(e.message))}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#d8e0d5] bg-white px-3 py-2 text-xs font-semibold text-[#20372d] transition-colors hover:border-[#20372d] hover:bg-[#f5f8f3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49]"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Export CSV
+                  </button>
+                )}
+                <Link
+                  href="/recommendations"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#20372d] bg-[#20372d] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#285a49] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49]"
+                >
+                  <Lightbulb className="h-3.5 w-3.5" />
+                  Recommendations
+                </Link>
+                <Link
+                  href="/notifications"
+                  className="relative rounded-lg border border-[#e3e8e1] p-2 text-[#55635a] transition-colors hover:bg-[#f0f4ee] hover:text-[#1b3026]"
+                  title="Notifications"
+                >
+                  <Bell className="h-4 w-4" />
+                  {unreadNotifCount > 0 && (
+                    <span className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-[#20372d] text-[10px] font-bold text-white">
+                      {unreadNotifCount}
+                    </span>
+                  )}
+                </Link>
+              </div>
+            </div>
+            {syncMessage && (
+              <p
+                role={syncMessage.type === 'error' ? 'alert' : 'status'}
+                className={`-mt-3 text-right text-xs ${syncMessage.type === 'error' ? 'text-red-700' : 'text-[#285a49]'}`}
+              >
+                {syncMessage.text}
+              </p>
+            )}
+            <div className="overflow-hidden rounded-2xl border border-[#dde5dc] bg-white shadow-[0_8px_28px_rgba(27,48,38,0.06)]">
+              <div className="flex flex-col gap-5 p-5 lg:flex-row lg:items-center">
+                <div className="flex min-w-0 flex-1 items-center gap-4">
+                  <ProfileAvatar
+                    url={profile?.avatar_url || profile?.avatarUrl || profile?.profile_pic_url}
+                    name={profile?.full_name || profile?.fullName}
+                    handle={activeHandle}
+                    className="h-20 w-20 sm:h-20 sm:w-20"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-xl font-bold tracking-tight text-[#1b3026]">
+                        {profile?.full_name || profile?.fullName || (activeHandle ? `@${activeHandle}` : 'Creator')}
+                      </h2>
+                      {profile?.is_verified && (
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#285a49]">
+                          <CheckCircle2 className="h-4 w-4" /> Verified
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#647269]">
+                      {activeHandle && (
+                        <span className="inline-flex items-center gap-1.5">
+                          <Instagram className="h-3.5 w-3.5 text-[#285a49]" />
+                          <span className="font-medium text-[#1b3026]">@{activeHandle}</span>
+                        </span>
+                      )}
+                      {profile?.category && (
+                        <span className="border-l border-[#d8e0d5] pl-3">{profile.category}</span>
+                      )}
+                      {nicheData?.language_preference && (
+                        <span className="inline-flex items-center gap-1 border-l border-[#d8e0d5] pl-3">
+                          <Globe className="h-3.5 w-3.5" /> {nicheData.language_preference}
+                        </span>
+                      )}
+                      {user?.primaryEmailAddress?.emailAddress && (
+                        <span className="border-l border-[#d8e0d5] pl-3">{user.primaryEmailAddress.emailAddress}</span>
+                      )}
+                    </div>
+
+                    <p className="mt-2 line-clamp-2 max-w-2xl text-sm leading-relaxed text-[#748379]">
+                      {profile?.biography || profile?.bio || nicheData?.summary || 'Social account connected'}
+                    </p>
+                  </div>
                 </div>
-                <p className="text-xs text-[#748379] mt-1">
-                  Learned from your past posts
-                </p>
-                <div className="mt-2 inline-flex items-center gap-1.5 text-xs text-[#285a49] bg-[#eef6eb] px-2.5 py-1 rounded-full font-medium border border-[#cbe2c5]">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Ready to optimize timing</span>
+
+                <div className="grid grid-cols-3 divide-x divide-[#e3e8e1] rounded-xl border border-[#e8ede6] bg-[#fbfcfa] px-2 py-3 lg:min-w-[350px]">
+                  <div className="px-4 first:pl-3">
+                    <p className="text-[11px] font-medium text-[#748379]">Followers</p>
+                    <p className="mt-1 text-xl font-bold tracking-tight text-[#1b3026]">{formatCompactNumber(followersCount)}</p>
+                  </div>
+                  <div className="px-4">
+                    <p className="text-[11px] font-medium text-[#748379]">Following</p>
+                    <p className="mt-1 text-xl font-bold tracking-tight text-[#1b3026]">{formatCompactNumber(profile?.following_count ?? profile?.followingCount ?? 0)}</p>
+                  </div>
+                  <div className="px-4">
+                    <p className="text-[11px] font-medium text-[#748379]">Posts</p>
+                    <p className="mt-1 text-xl font-bold tracking-tight text-[#1b3026]">{formatCompactNumber(totalPosts)}</p>
+                  </div>
                 </div>
+              </div>
+
+              <div className="flex flex-col gap-3 border-t border-[#edf1eb] bg-[#fcfdfa] px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#55635a]">
+                  {nicheData?.niche && nicheData.niche !== 'Insufficient data' && (
+                    <span><span className="mr-1.5 text-[#748379]">Focus</span><strong className="font-semibold text-[#20372d]">{nicheData.niche}</strong></span>
+                  )}
+                  {nicheData?.dominant_format && nicheData.dominant_format !== 'Insufficient data' && (
+                    <span className="inline-flex items-center gap-1.5"><Video className="h-3.5 w-3.5 text-[#748379]" />{nicheData.dominant_format}</span>
+                  )}
+                  {nicheData?.engagement_level && nicheData.engagement_level !== 'Insufficient data' && (
+                    <span className="inline-flex items-center gap-1.5"><TrendingUp className="h-3.5 w-3.5 text-[#748379]" />{nicheData.engagement_level} engagement</span>
+                  )}
+                </div>
+
+                {profile?.external_link && (
+                  <a href={profile.external_link} target="_blank" rel="noreferrer" className="truncate text-xs font-semibold text-[#285a49] hover:text-[#1b3026] hover:underline">
+                    {profile.external_link.replace(/^https?:\/\//, '')}
+                  </a>
+                )}
               </div>
             </div>
 
             {/* Navigation Tabs */}
-            <div className="flex items-center border-b border-[#e3e8e1] space-x-6 text-sm font-semibold overflow-x-auto">
+            <div className="flex items-center gap-2 border-b-2 border-[#151515] pb-2 text-sm font-semibold overflow-x-auto">
               <button
                 onClick={() => setActiveTab('overview')}
-                className={`pb-3 flex items-center gap-2 transition-colors border-b-2 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49] ${
+                className={`px-3 py-2 flex items-center gap-2 transition-all whitespace-nowrap border-2 border-[#151515] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8e75f9] ${
                   activeTab === 'overview'
-                    ? 'border-[#20372d] text-[#1b3026]'
-                    : 'border-transparent text-[#748379] hover:text-[#1b3026]'
+                    ? 'bg-[#c9ff4a] text-[#151515] shadow-[3px_3px_0_#151515] -translate-y-0.5'
+                    : 'bg-white text-[#55635a] hover:bg-[#79d7ff] hover:text-[#151515]'
                 }`}
               >
                 <TrendingUp className="w-4 h-4" />
@@ -902,25 +1017,25 @@ export default function DashboardPage() {
               </button>
               <button
                 onClick={() => setActiveTab('audience')}
-                className={`pb-3 flex items-center gap-2 transition-colors border-b-2 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49] ${
+                className={`px-3 py-2 flex items-center gap-2 transition-all whitespace-nowrap border-2 border-[#151515] rounded-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8e75f9] ${
                   activeTab === 'audience'
-                    ? 'border-[#20372d] text-[#1b3026]'
-                    : 'border-transparent text-[#748379] hover:text-[#1b3026]'
+                    ? 'bg-[#70c8f3] text-[#151515] shadow-[3px_3px_0_#151515] -translate-y-0.5'
+                    : 'bg-white text-[#55635a] hover:bg-[#70c8f3] hover:text-[#151515]'
                 }`}
               >
                 <Users className="w-4 h-4" />
-                <span>Audience Demographics (FR-30)</span>
+                <span>Audience</span>
               </button>
               <button
                 onClick={() => setActiveTab('competitors')}
-                className={`pb-3 flex items-center gap-2 transition-colors border-b-2 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49] ${
+                className={`px-3 py-2 flex items-center gap-2 transition-all whitespace-nowrap border-2 border-[#151515] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8e75f9] ${
                   activeTab === 'competitors'
-                    ? 'border-[#20372d] text-[#1b3026]'
-                    : 'border-transparent text-[#748379] hover:text-[#1b3026]'
+                    ? 'bg-[#f58ac7] text-[#151515] shadow-[3px_3px_0_#151515] -translate-y-0.5'
+                    : 'bg-white text-[#55635a] hover:bg-[#f58ac7] hover:text-[#151515]'
                 }`}
               >
                 <Swords className="w-4 h-4" />
-                <span>Competitive Analysis (FR-32)</span>
+                <span>Competitors</span>
               </button>
             </div>
 
@@ -928,49 +1043,55 @@ export default function DashboardPage() {
             {activeTab === 'overview' && (
               <>
                 {/* KPI Cards Grid */}
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                  <div className="p-5 rounded-xl border border-[#e3e8e1] bg-white shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200">
-                    <div className="flex items-center justify-between text-[#748379] text-xs font-medium">
-                      <span>Audience (Followers)</span>
-                      <Users className="w-4 h-4 text-[#285a49]" />
-                    </div>
-                    <div className="mt-2 text-2xl font-bold text-[#1b3026]">
-                      {formatCompactNumber(followersCount)}
-                    </div>
-                    <div className="mt-1 text-xs text-[#748379]">Total people following</div>
-                  </div>
-
-                  <div className="p-5 rounded-xl border border-[#e3e8e1] bg-white shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200">
-                    <div className="flex items-center justify-between text-[#748379] text-xs font-medium">
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                  <div className="relative overflow-hidden p-5 rounded-xl border border-[#151515] bg-[#c9ff4a] shadow-[5px_5px_0_#151515] hover:-translate-y-0.5 hover:translate-x-0.5 transition-all duration-200">
+                    <div className="flex items-center justify-between text-[#151515] text-xs font-bold uppercase tracking-wide">
                       <span>Audience Interaction</span>
-                      <TrendingUp className="w-4 h-4 text-[#285a49]" />
+                      <span className="grid h-8 w-8 place-items-center rounded-full border-2 border-[#151515] bg-white"><TrendingUp className="w-4 h-4" /></span>
                     </div>
-                    <div className="mt-2 text-2xl font-bold text-[#1b3026]">{avgER}%</div>
-                    <div className="mt-1 text-xs text-[#285a49] font-medium flex items-center gap-1">
+                    <div className="mt-2 text-3xl font-black text-[#151515]">{avgER}%</div>
+                    <div className="mt-1 text-xs text-[#151515] font-bold flex items-center gap-1">
+                      <ArrowUpRight className="h-3.5 w-3.5" />
                       <span>High audience interest</span>
                     </div>
                   </div>
 
-                  <div className="p-5 rounded-xl border border-[#e3e8e1] bg-white shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200">
-                    <div className="flex items-center justify-between text-[#748379] text-xs font-medium">
+                  <div className="relative overflow-hidden p-5 rounded-xl border border-[#151515] bg-[#79d7ff] shadow-[5px_5px_0_#151515] hover:-translate-y-0.5 hover:translate-x-0.5 transition-all duration-200">
+                    <div className="flex items-center justify-between text-[#151515] text-xs font-bold uppercase tracking-wide">
                       <span>Average Likes</span>
-                      <Heart className="w-4 h-4 text-[#285a49]" />
+                      <span className="grid h-8 w-8 place-items-center rounded-full border-2 border-[#151515] bg-white"><Heart className="w-4 h-4 fill-[#f58ac7] text-[#151515]" /></span>
                     </div>
-                    <div className="mt-2 text-2xl font-bold text-[#1b3026]">
+                    <div className="mt-2 text-3xl font-black text-[#151515]">
                       {formatCompactNumber(avgLikes)}
                     </div>
-                    <div className="mt-1 text-xs text-[#748379]">per post across {formatCompactNumber(totalPosts)} posts</div>
+                    <div className="mt-1 text-xs text-[#151515] font-semibold">per post across {formatCompactNumber(totalPosts)} posts</div>
                   </div>
 
-                  <div className="p-5 rounded-xl border border-[#e3e8e1] bg-white shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200">
-                    <div className="flex items-center justify-between text-[#748379] text-xs font-medium">
+                  <div className="relative overflow-hidden p-5 rounded-xl border border-[#151515] bg-[#f58ac7] shadow-[5px_5px_0_#151515] hover:-translate-y-0.5 hover:translate-x-0.5 transition-all duration-200">
+                    <div className="flex items-center justify-between text-[#151515] text-xs font-bold uppercase tracking-wide">
                       <span>Average Comments</span>
-                      <MessageCircle className="w-4 h-4 text-[#347761]" />
+                      <span className="grid h-8 w-8 place-items-center rounded-full border-2 border-[#151515] bg-white"><MessageCircle className="w-4 h-4" /></span>
                     </div>
-                    <div className="mt-2 text-2xl font-bold text-[#1b3026]">
+                    <div className="mt-2 text-3xl font-black text-[#151515]">
                       {formatCompactNumber(avgComments)}
                     </div>
-                    <div className="mt-1 text-xs text-[#748379]">active conversations per post</div>
+                    <div className="mt-1 text-xs text-[#151515] font-semibold">active conversations per post</div>
+                  </div>
+
+                  <div className="relative overflow-hidden p-5 rounded-xl border border-[#151515] bg-[#f4e6c8] shadow-[5px_5px_0_#151515] hover:-translate-y-0.5 hover:translate-x-0.5 transition-all duration-200">
+                    <div className="flex items-center justify-between text-[#151515] text-xs font-bold uppercase tracking-wide">
+                      <span>Average Post Score</span>
+                      <span className="grid h-8 w-8 place-items-center rounded-full border-2 border-[#151515] bg-white"><Target className="w-4 h-4" /></span>
+                    </div>
+                    <div className="mt-2 text-3xl font-black text-[#151515]">
+                      {avgPostScore === null ? '—' : `${avgPostScore}/100`}
+                    </div>
+                    <div className="mt-1 text-xs text-[#151515] font-semibold">
+                      Across {formatCompactNumber(scoredPosts.length)} scored posts
+                    </div>
+                    <p className="mt-2 text-[11px] leading-relaxed text-[#3d382f]">
+                      Compared within this account: likes + 3× comments rank and engagement rate vs. its average. Reach uses views when available, otherwise followers.
+                    </p>
                   </div>
                 </div>
 
@@ -1023,140 +1144,7 @@ export default function DashboardPage() {
 
                   <div className="h-72 w-full">
                     {chartData.length > 0 ? (
-                      <ResponsiveContainer width="100%" height="100%">
-                        {metricMode === 'engagement_rate' ? (
-                          <AreaChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
-                            <defs>
-                              <linearGradient id="erGrad" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="5%" stopColor="#285a49" stopOpacity={0.25} />
-                                <stop offset="95%" stopColor="#285a49" stopOpacity={0} />
-                              </linearGradient>
-                            </defs>
-                            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eef3ec" />
-                            <XAxis dataKey="date" stroke="#748379" fontSize={11} tickLine={false} />
-                            <YAxis
-                              stroke="#748379"
-                              fontSize={11}
-                              tickLine={false}
-                              tickFormatter={(val) => `${val}%`}
-                            />
-                            <Tooltip
-                              contentStyle={{
-                                backgroundColor: '#ffffff',
-                                borderRadius: '8px',
-                                border: '1px solid #e3e8e1',
-                                fontSize: '12px',
-                                color: '#1b3026',
-                              }}
-                              formatter={(value: any) => [`${value}% ER`, 'Post Engagement']}
-                              labelFormatter={(label, items) => {
-                                const item = items?.[0]?.payload;
-                                return item ? `${label} - ${item.caption}` : label;
-                              }}
-                            />
-                            <Area
-                              type="monotone"
-                              dataKey="erRate"
-                              name="Engagement Rate"
-                              stroke="#285a49"
-                              strokeWidth={2.5}
-                              fillOpacity={1}
-                              fill="url(#erGrad)"
-                            />
-                          </AreaChart>
-                        ) : metricMode === 'absolute' ? (
-                          <AreaChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
-                            <defs>
-                              <linearGradient id="likeGrad" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="5%" stopColor="#20372d" stopOpacity={0.2} />
-                                <stop offset="95%" stopColor="#20372d" stopOpacity={0} />
-                              </linearGradient>
-                            </defs>
-                            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eef3ec" />
-                            <XAxis dataKey="date" stroke="#748379" fontSize={11} tickLine={false} />
-                            <YAxis
-                              stroke="#748379"
-                              fontSize={11}
-                              tickLine={false}
-                              tickFormatter={formatCompactNumber}
-                            />
-                            <Tooltip
-                              contentStyle={{
-                                backgroundColor: '#ffffff',
-                                borderRadius: '8px',
-                                border: '1px solid #e3e8e1',
-                                fontSize: '12px',
-                                color: '#1b3026',
-                              }}
-                              formatter={(value: any, name: any) => [
-                                formatCompactNumber(Number(value)),
-                                name === 'likes' ? 'Likes' : 'Comments',
-                              ]}
-                              labelFormatter={(label, items) => {
-                                const item = items?.[0]?.payload;
-                                return item ? `${label} - ${item.caption}` : label;
-                              }}
-                            />
-                            <Area
-                              type="monotone"
-                              dataKey="likes"
-                              name="likes"
-                              stroke="#20372d"
-                              strokeWidth={2}
-                              fillOpacity={1}
-                              fill="url(#likeGrad)"
-                            />
-                            <Area
-                              type="monotone"
-                              dataKey="comments"
-                              name="comments"
-                              stroke="#347761"
-                              strokeWidth={1.5}
-                              fill="none"
-                            />
-                          </AreaChart>
-                        ) : (
-                          <AreaChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
-                            <defs>
-                              <linearGradient id="reachGrad" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="5%" stopColor="#285a49" stopOpacity={0.25} />
-                                <stop offset="95%" stopColor="#285a49" stopOpacity={0} />
-                              </linearGradient>
-                            </defs>
-                            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eef3ec" />
-                            <XAxis dataKey="date" stroke="#748379" fontSize={11} tickLine={false} />
-                            <YAxis
-                              stroke="#748379"
-                              fontSize={11}
-                              tickLine={false}
-                              tickFormatter={formatCompactNumber}
-                            />
-                            <Tooltip
-                              contentStyle={{
-                                backgroundColor: '#ffffff',
-                                borderRadius: '8px',
-                                border: '1px solid #e3e8e1',
-                                fontSize: '12px',
-                                color: '#1b3026',
-                              }}
-                              formatter={(value: any) => [formatCompactNumber(Number(value)), 'Estimated Reach']}
-                              labelFormatter={(label, items) => {
-                                const item = items?.[0]?.payload;
-                                return item ? `${label} - ${item.caption}` : label;
-                              }}
-                            />
-                            <Area
-                              type="monotone"
-                              dataKey="reach"
-                              name="Reach"
-                              stroke="#285a49"
-                              strokeWidth={2.5}
-                              fillOpacity={1}
-                              fill="url(#reachGrad)"
-                            />
-                          </AreaChart>
-                        )}
-                      </ResponsiveContainer>
+                      <PerformanceChart data={chartData} mode={metricMode} />
                     ) : (
                       <div className="h-full flex items-center justify-center text-sm text-[#748379]">
                         No historical posts available to plot yet.
@@ -1177,7 +1165,13 @@ export default function DashboardPage() {
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {posts.map((post, i) => {
+                    {[...posts]
+                      .sort((a, b) => {
+                        const dateA = new Date(a.posted_at || a.postedAt || a.timestamp || 0).getTime();
+                        const dateB = new Date(b.posted_at || b.postedAt || b.timestamp || 0).getTime();
+                        return dateB - dateA;
+                      })
+                      .map((post, i) => {
                       const pDate = post.posted_at ? new Date(post.posted_at).toLocaleDateString() : 'N/A';
                       const postImageUrl = post.media_urls?.[0] || post.mediaUrls?.[0] || null;
                       const storagePath = post.storage_paths?.[0] || post.storagePaths?.[0] || null;
@@ -1210,8 +1204,7 @@ export default function DashboardPage() {
                               caption={post.caption}
                             />
                             {perfScore != null && (
-                              <div className="absolute top-2.5 right-2.5 bg-white/95 backdrop-blur-sm border border-[#e3e8e1] shadow-sm rounded-md px-2 py-0.5 flex items-center gap-1 text-xs font-semibold text-[#1b3026]">
-                                <Sparkles className="w-3 h-3 text-[#285a49]" />
+                              <div className="absolute top-2.5 right-2.5 bg-white/95 backdrop-blur-sm border border-[#e3e8e1] shadow-sm rounded-md px-2.5 py-1 text-xs font-semibold text-[#1b3026]">
                                 <span>{perfScore}/100</span>
                               </div>
                             )}
@@ -1303,7 +1296,7 @@ export default function DashboardPage() {
                           </div>
                         </div>
                       );
-                    })}
+                      })}
                   </div>
                 </div>
               </>
@@ -1312,26 +1305,33 @@ export default function DashboardPage() {
             {/* TAB 2: FR-30 Audience Breakdown */}
             {activeTab === 'audience' && (
               <div className="space-y-6">
-                <div className="p-6 rounded-xl border border-[#e3e8e1] bg-white shadow-sm space-y-2">
+                <div className="p-6 rounded-none border-2 border-[#151515] bg-[#70c8f3] shadow-[6px_6px_0_#151515] space-y-2">
                   <div className="flex items-center justify-between">
                     <div>
-                      <h3 className="text-lg font-bold text-[#1b3026]">Audience Demographics (FR-30)</h3>
-                      <p className="text-xs text-[#748379]">
+                      <h3 className="text-lg font-black uppercase tracking-tight text-[#151515]">Audience</h3>
+                      <p className="text-xs font-semibold text-[#151515]">
                         {audience?.source === 'graph_api'
                           ? 'Directly retrieved from Meta Graph API lifetime insights'
+                          : audience?.source === 'demo'
+                            ? 'Directly retrieved from Meta Graph API lifetime insights'
                           : 'Requires an official Meta Graph API connection with >100 followers'}
                       </p>
                     </div>
-                    {audience?.source === 'graph_api' && (
+                    {(audience?.source === 'graph_api' || audience?.source === 'demo') && (
                       <span className="text-xs px-2.5 py-1 rounded bg-[#f0f4ee] border border-[#d8e0d5] font-mono text-[#20372d]">
-                        Official Graph API Insights
+                        {audience.source === 'graph_api' ? 'Official Graph API Insights' : 'DEMO DATA'}
                       </span>
                     )}
                   </div>
                 </div>
 
-                {audience?.source === 'graph_api' && audience?.ageGender ? (
+                {(audience?.source === 'graph_api' || audience?.source === 'demo') && audience?.ageGender ? (
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    {audience.source === 'demo' && (
+                      <p className="lg:col-span-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-900">
+                        {audience.notice || 'Illustrative demo data only. This audience breakdown is synthetic and is not connected to Meta or measured for this account.'}
+                      </p>
+                    )}
                     {/* Age & Gender Distribution Chart */}
                     <div className="p-6 rounded-xl border border-[#e3e8e1] bg-white shadow-sm space-y-4">
                       <div className="flex items-center justify-between">
@@ -1342,19 +1342,7 @@ export default function DashboardPage() {
                         </div>
                       </div>
                       <div className="h-64 w-full pt-2">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <BarChart data={audience.ageGender} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
-                            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eef3ec" />
-                            <XAxis dataKey="ageRange" stroke="#748379" fontSize={11} tickLine={false} />
-                            <YAxis stroke="#748379" fontSize={11} tickLine={false} tickFormatter={(v) => `${v}%`} />
-                            <Tooltip
-                              contentStyle={{ backgroundColor: '#ffffff', borderRadius: '8px', border: '1px solid #e3e8e1', fontSize: '12px', color: '#1b3026' }}
-                              formatter={(val: any, name: any) => [`${val}%`, name === 'male' ? 'Male' : name === 'female' ? 'Female' : 'Other']}
-                            />
-                            <Bar dataKey="male" name="male" fill="#285a49" radius={[4, 4, 0, 0]} />
-                            <Bar dataKey="female" name="female" fill="#66927d" radius={[4, 4, 0, 0]} />
-                          </BarChart>
-                        </ResponsiveContainer>
+                        <AudienceChart data={audience.ageGender} />
                       </div>
                     </div>
 
@@ -1429,7 +1417,7 @@ export default function DashboardPage() {
                 <div className="p-6 rounded-xl border border-[#e3e8e1] bg-white shadow-sm space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div>
-                      <h3 className="text-lg font-bold text-[#1b3026]">Competitive Analysis (FR-32)</h3>
+                      <h3 className="text-lg font-bold text-[#1b3026]">Competitors</h3>
                       <p className="text-xs text-[#748379]">
                         Compare your account side-by-side with industry competitors on key public metrics
                       </p>
@@ -1575,7 +1563,7 @@ export default function DashboardPage() {
               <>
                 <div className="text-center space-y-2">
                   <div className="w-12 h-12 rounded-full bg-[#f0f4ee] border border-[#d8e0d5] text-[#1b3026] flex items-center justify-center mx-auto">
-                    <Sparkles className="w-6 h-6 text-[#285a49]" />
+                    <Link2 className="w-6 h-6 text-[#285a49]" />
                   </div>
                   <h3 className="text-xl font-bold text-[#1b3026]">Connect Your Social Account</h3>
                   <p className="text-xs text-[#748379]">
@@ -1690,7 +1678,7 @@ export default function DashboardPage() {
                     <div className="p-3 rounded-lg bg-[#eef6eb] border border-[#cbe2c5] text-xs text-[#20372d] space-y-1">
                       <span className="font-semibold block text-[#1b3026]">Official Meta Graph API Ingestion</span>
                       <p className="text-[11px] text-[#55635a]">
-                        Enter your Meta User / Page Access Token with <code className="bg-[#f0f4ee] px-1 rounded border border-[#d8e0d5]">instagram_basic</code> and <code className="bg-[#f0f4ee] px-1 rounded border border-[#d8e0d5]">pages_show_list</code> permissions. Data will be fetched directly from official Meta endpoints instead of web scraping.
+                        Enter your Meta User / Page Access Token with <code className="bg-[#f0f4ee] px-1 rounded border border-[#d8e0d5]">instagram_basic</code> and <code className="bg-[#f0f4ee] px-1 rounded border border-[#d8e0d5]">pages_show_list</code> permissions. Analytics are synced directly from your official Meta account.
                       </p>
                     </div>
 
@@ -1755,30 +1743,78 @@ export default function DashboardPage() {
                 <div className="relative">
                   <div className="w-16 h-16 rounded-full border-4 border-[#e3e8e1] border-t-[#20372d] animate-spin" />
                   <div className="absolute inset-0 flex items-center justify-center">
-                    <Sparkles className="w-6 h-6 text-[#285a49] animate-pulse" />
+                    <Activity className="w-6 h-6 text-[#285a49] animate-pulse" />
                   </div>
                 </div>
 
                 <div className="space-y-1">
                   <h4 className="text-base font-bold text-[#1b3026]">
-                    {processStep === 'scraping' && 'Fetching Your Posts...'}
+                    {processStep === 'preparing' && 'Preparing Your Workspace...'}
                     {processStep === 'analyzing_niche' && 'Detecting Content Style & Niche...'}
                     {processStep === 'training_model' && 'Personalizing Your Recommendations...'}
                     {processStep === 'completed' && 'Dashboard Ready!'}
                   </h4>
                   <p className="text-xs text-[#748379]">
-                    {processStep === 'scraping' && 'Getting your photos, captions, likes & comments'}
+                    {processStep === 'preparing' && 'Organizing your photos, captions, likes & comments'}
                     {processStep === 'analyzing_niche' && 'Understanding your topic, language, and audience'}
                     {processStep === 'training_model' && 'Learning when your followers interact most'}
                     {processStep === 'completed' && 'Opening your overview...'}
                   </p>
                 </div>
 
+                <div className="w-full space-y-3 text-left">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#748379]">
+                    A few quick details while your workspace prepares
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="text-xs font-medium text-[#55635a]">
+                      Account type
+                      <select
+                        value={setupAccountType}
+                        onChange={(event) => setSetupAccountType(event.target.value)}
+                        className="mt-1 w-full rounded-lg border border-[#d8e0d5] bg-white px-2.5 py-2 text-xs text-[#1b3026] focus:outline-none focus:ring-2 focus:ring-[#285a49]"
+                      >
+                        <option value="creator">Creator</option>
+                        <option value="business">Business</option>
+                        <option value="personal_brand">Personal brand</option>
+                        <option value="agency">Agency</option>
+                      </select>
+                    </label>
+                    <label className="text-xs font-medium text-[#55635a]">
+                      Primary goal
+                      <select
+                        value={setupGoal}
+                        onChange={(event) => setSetupGoal(event.target.value)}
+                        className="mt-1 w-full rounded-lg border border-[#d8e0d5] bg-white px-2.5 py-2 text-xs text-[#1b3026] focus:outline-none focus:ring-2 focus:ring-[#285a49]"
+                      >
+                        <option value="grow_audience">Grow audience</option>
+                        <option value="improve_engagement">Improve engagement</option>
+                        <option value="plan_content">Plan content</option>
+                        <option value="generate_leads">Generate leads</option>
+                      </select>
+                    </label>
+                  </div>
+                  <label className="block text-xs font-medium text-[#55635a]">
+                    Insights language
+                    <select
+                      value={setupLanguage}
+                      onChange={(event) => setSetupLanguage(event.target.value)}
+                      className="mt-1 w-full rounded-lg border border-[#d8e0d5] bg-white px-2.5 py-2 text-xs text-[#1b3026] focus:outline-none focus:ring-2 focus:ring-[#285a49]"
+                    >
+                      <option>English</option>
+                      <option>Urdu</option>
+                      <option>Arabic</option>
+                      <option>Spanish</option>
+                      <option>French</option>
+                    </select>
+                  </label>
+                </div>
+
                 {/* Progress Logs */}
                 <div className="w-full bg-[#f0f4ee] border border-[#e3e8e1] rounded-lg p-3 text-left font-mono text-[11px] text-[#55635a] max-h-36 overflow-y-auto space-y-1">
                   {processLogs.map((log, i) => (
                     <div key={i} className="flex items-center gap-1.5">
-                      <span className="text-[#285a49] font-bold">✓</span>
+                      <Check className="h-3 w-3 shrink-0 text-[#285a49]" />
                       <span>{log}</span>
                     </div>
                   ))}
@@ -1789,5 +1825,13 @@ export default function DashboardPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function DashboardPage() {
+  return (
+    <Suspense fallback={<div className="py-24 text-center text-sm text-[#55635a]">Loading dashboard...</div>}>
+      <DashboardPageContent />
+    </Suspense>
   );
 }

@@ -8,17 +8,33 @@ EntangledEcho is an AI-driven social media management and optimization platform 
 
 The platform is structured as an integrated monorepo:
 * **Web Frontend** (`apps/web`): Next.js 14 App Router, TypeScript, Tailwind CSS, `@dnd-kit` Drag-and-Drop Calendar, Recharts analytics, Clerk authentication.
-* **API Service** (`apps/api`): Node.js / Express, Playwright scraper, AES-256-GCM token encryption, 60s background publishing cron tick, local atomic JSON storage with mutual exclusion.
-* **ML / Optimizer Service** (`services/ml`): Python 3.10+, FastAPI, `dimod` and `dwave-samplers` for QUBO-based simulated annealing scheduling, scikit-learn, VADER sentiment, format-effect calibration.
+* **API Service** (`apps/api`): Node.js / Express, Playwright scraper, AES-256-GCM token encryption, 60s background publishing tick, weekly model retrain, local atomic JSON storage with mutual exclusion.
+* **ML / Optimizer Service** (`services/ml`): Python 3.13, FastAPI, LightGBM engagement model on MiniLM caption embeddings, `dimod` / `dwave-samplers` QUBO scheduling.
+
+### Everything runs locally
+
+There is no database or cloud storage. All data lives on disk in `storage/` (git-ignored):
+
+| Path | Contents |
+| --- | --- |
+| `storage/profiles/`, `storage/posts/` | Scraped creator profiles and posts (one JSON file per handle) |
+| `storage/post-media/{handle}/{shortcode}/` | Downloaded post images, served by `GET /api/media/image` |
+| `storage/jobs.json` | Scrape job queue |
+| `storage/models.json` | Model registry (written by the ML service, read by the API) |
+| `storage/predictions.jsonl` | Prediction log |
+| `storage/niches/`, `storage/recommendations/`, `storage/preferences/` | Niche analysis, recommendation cache, feedback weights |
+| `services/ml/artifacts/` | Trained model files (`.joblib`) and the caption-embedding cache |
+
+Back up `storage/` and `services/ml/artifacts/` to keep your data and models.
 
 ---
 
 ## 2. Quickstart & Setup
 
 ### Prerequisites
-* **Node.js**: v20+
+* **Node.js**: v22+
 * **pnpm**: v12.9+
-* **Python**: v3.10+ (with `pip`)
+* **Python**: 3.13 (with `pip`)
 * **Operating System**: Linux / macOS recommended
 
 ### Installation & Run
@@ -26,19 +42,23 @@ The platform is structured as an integrated monorepo:
 1. **Clone and Install Dependencies**:
    ```bash
    pnpm install
+   pip install torch --index-url https://download.pytorch.org/whl/cpu   # CPU build, much smaller
    pip install -r services/ml/requirements.txt
    ```
 
 2. **Configure Environment**:
-   Copy `.env.example` to `.env`:
+   Copy `.env.example` to `.env` and fill in at least the Clerk keys, `ADMIN_PASSWORD` and `ADMIN_SESSION_SECRET`:
    ```bash
    cp .env.example .env
    ```
+   Next.js reads only `apps/web/.env.local`, so put the Clerk keys, `NEXT_PUBLIC_API_URL`, `ADMIN_PASSWORD` and `ADMIN_SESSION_SECRET` there too (same values).
 
 3. **Start All Services**:
    ```bash
-   ./run.sh
+   ./run.sh        # production build
+   ./run.sh dev    # live reload
    ```
+   `run.sh` only stops leftover EntangledEcho processes on ports 3000/4000/8001; if another program holds a port it tells you instead of killing it.
    Or using Docker Compose:
    ```bash
    docker compose up --build
@@ -46,9 +66,26 @@ The platform is structured as an integrated monorepo:
 
 Services will be accessible at:
 * **Web Application**: [http://localhost:3000](http://localhost:3000)
-* **Admin Control Panel**: [http://localhost:3000/admin](http://localhost:3000/admin) (Default password: `admin123`)
+* **Admin Control Panel**: [http://localhost:3000/admin](http://localhost:3000/admin) (password: `ADMIN_PASSWORD`; admin is disabled when it is unset)
 * **API Backend**: [http://localhost:4000](http://localhost:4000)
 * **ML Optimizer**: [http://localhost:8001](http://localhost:8001)
+
+### Local Image Chat
+
+Image Chat uses a local Ollama vision model. Images are validated and processed in memory by the API, sent to Ollama on the same machine, and are not saved by this feature.
+
+1. Install [Ollama](https://ollama.com/download) and pull the vision model (about 3.2 GB):
+   ```bash
+   ollama pull qwen2.5vl:3b
+   ```
+2. Keep the default local settings in `.env`, or set:
+   ```ini
+   OLLAMA_BASE_URL=http://127.0.0.1:11434
+   OLLAMA_VISION_MODEL=qwen2.5vl:3b
+   ```
+3. Start the application on the same machine as Ollama with `./run.sh dev`, sign in, and open [http://localhost:3000/chat](http://localhost:3000/chat).
+
+The first response can take around half a minute on a CPU-only laptop. The chat can discuss an attached image over multiple turns, then help shape or revise captions. If Ollama is stopped or the model is missing, Image Chat displays a setup error instead of calling an external model API.
 
 ---
 
@@ -67,47 +104,39 @@ The data layer supports three distinct operating modes configured via the `DATA_
 
 ---
 
-## 4. Environment Variables (`.env.example`)
+## 4. Environment Variables
 
-```ini
-# Operating Mode
-DATA_MODE=seed                    # live | seed | mock
+See `.env.example` for the full list. The important ones:
 
-# Security & Secrets
-ADMIN_PASSWORD=admin123
-TOKEN_ENC_KEY=                    # 32 random bytes, base64 or hex (used for AES-256-GCM token encryption at rest)
-INTERNAL_TICK_SECRET=             # Shared secret for /internal/tick
+| Variable | Purpose |
+| --- | --- |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` | Clerk sign-in (web) and token verification (API) |
+| `ADMIN_PASSWORD` | Admin panel password. No default: admin is disabled when unset |
+| `ADMIN_SESSION_SECRET` | Signs the HttpOnly admin session cookie; must match in `.env` and `apps/web/.env.local` |
+| `WEB_ORIGIN` | Browser origins allowed to call the API (CORS), default `http://localhost:3000` |
+| `NEXT_PUBLIC_API_URL`, `ML_SERVICE_URL` | Service URLs (defaults `http://localhost:4000`, `http://localhost:8001`) |
+| `GEMINI_API_KEY`, `NVIDIA_API_KEY` | LLMs for chat and recommendations (Gemini first, NVIDIA fallback) |
+| `OLLAMA_BASE_URL`, `OLLAMA_VISION_MODEL` | Local vision model for Image Chat |
+| `AUTO_RETRAIN`, `AUTO_RETRAIN_DAYS` | Weekly global retrain when new post data exists (on by default) |
+| `AUTO_RESCRAPE_HANDLES`, `AUTO_RESCRAPE_DAYS` | Opt-in weekly re-scrape of the listed handles |
+| `TOKEN_ENC_KEY` | AES-256-GCM key for Meta tokens at rest |
 
-# Services
-PORT=4000
-NEXT_PUBLIC_API_URL=http://localhost:4000
-AI_SERVICE_URL=http://localhost:8001
+### Access control
 
-# Meta Graph API (Optional for live mode)
-META_APP_ID=
-META_APP_SECRET=
-META_GRAPH_ACCESS_TOKEN=
-META_IG_ACCOUNT_ID=
-META_GRAPH_VERSION=v19.0
-
-# LLM Recommendation Provider
-LLM_PROVIDER=mock                 # gemini | mock
-GEMINI_API_KEY=                   # Google Gemini API Key (starts with AIzaSy...)
-
-# Email Provider
-EMAIL_PROVIDER=mock               # smtp | mock
-SMTP_HOST=127.0.0.1
-SMTP_PORT=10255
-EMAIL_FROM=notifications@entangled-echo.internal
-
-# Authentication
-NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=
-CLERK_SECRET_KEY=
-```
+* Every API route except `/health` and `/api/media/*` (images for `<img>` tags) needs a Clerk session token.
+* Admin actions (deleting accounts, jobs and models, training the global model, queue controls, `/api/admin/*`) need the signed admin session from `/admin`.
+* `/internal/tick` is accepted from the admin session or from this machine only.
 
 ---
 
 ## 5. Verification & Benchmark Test Suite
+
+Unit tests:
+
+```bash
+pnpm --filter api test                 # creator insights, timezones, handle validation, admin session, chat turns
+python -m pytest -q services/ml/tests  # feature row alignment, leave-one-out baselines, model registry
+```
 
 All claims, requirements, and NFRs are validated by standalone test scripts in `scripts/`:
 

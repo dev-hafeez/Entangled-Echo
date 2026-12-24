@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'ui-*']
   pull_request:
     branches: [main]
 
@@ -17,26 +17,27 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v3
         with:
           version: 12.9.1
 
-      - name: Setup Python 3.11
+      - name: Setup Python 3.13
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.13'
           cache: 'pip'
 
       - name: Install Python Dependencies
         run: |
           pip install --upgrade pip
-          pip install -r services/ml/requirements.txt
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r services/ml/requirements-dev.txt
 
       - name: Install Node Dependencies
         run: pnpm install --frozen-lockfile
@@ -46,6 +47,12 @@ jobs:
 
       - name: Typecheck & Build API
         run: pnpm --filter api build
+
+      - name: API Unit Tests
+        run: pnpm --filter api test
+
+      - name: ML Unit Tests
+        run: python -m pytest -q services/ml/tests
 
       - name: Typecheck & Build Web
         run: pnpm --filter web build
