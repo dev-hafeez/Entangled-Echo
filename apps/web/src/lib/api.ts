@@ -1,5 +1,13 @@
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
 
+type ApiTokenProvider = (options?: { skipCache?: boolean }) => Promise<string | null>;
+
+let apiTokenProvider: ApiTokenProvider | null = null;
+
+export function setApiTokenProvider(provider: ApiTokenProvider | null) {
+  apiTokenProvider = provider;
+}
+
 export function getMediaImageUrl(path?: string | null): string | null {
   if (!path) return null;
   return `${API_BASE}/api/media/image?path=${encodeURIComponent(path)}`;
@@ -13,13 +21,26 @@ export function getMediaAvatarUrl(handle?: string | null): string | null {
 }
 
 export async function fetchFromApi(endpoint: string, options: RequestInit = {}) {
-  const res = await fetch(`${API_BASE}${endpoint}`, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...options.headers,
-    },
-  });
+  const request = async (skipCache = false) => {
+    const token = await apiTokenProvider?.({ skipCache });
+    const headers = new Headers(options.headers);
+    if (typeof FormData === 'undefined' || !(options.body instanceof FormData)) {
+      headers.set('Content-Type', 'application/json');
+    }
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+
+    return fetch(`${API_BASE}${endpoint}`, {
+      ...options,
+      headers,
+      // Sends the HttpOnly admin session cookie (localhost cookies are shared across ports).
+      credentials: 'include',
+    });
+  };
+
+  let res = await request();
+  if (res.status === 401) {
+    res = await request(true);
+  }
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -121,14 +142,23 @@ export const api = {
   getNiche: (handle: string) =>
     fetchFromApi(`/api/onboarding/niche/${encodeURIComponent(handle)}`),
 
-  saveUserProfile: (body: { userId: string; handle: string; nicheData?: any; languagePreference?: string }) =>
+  saveUserProfile: (body: { userId: string; handle: string; nicheData?: any; languagePreference?: string; accountType?: string; growthGoal?: string }) =>
     fetchFromApi('/api/onboarding/user-profile', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
 
-  getUserProfile: (userId: string) =>
-    fetchFromApi(`/api/onboarding/user-profile/${encodeURIComponent(userId)}`),
+  getUserProfile: async (userId: string) => {
+    try {
+      return await fetchFromApi(`/api/onboarding/user-profile/${encodeURIComponent(userId)}`);
+    } catch (error) {
+      const cachedHandle = typeof window !== 'undefined'
+        ? localStorage.getItem(`ee_handle_${userId}`)
+        : null;
+      if (!cachedHandle) throw error;
+      return { profile: { userId, handle: cachedHandle }, localOnly: true };
+    }
+  },
 
   // Session & Deep Scraping
   getSessionStatus: () =>
@@ -137,31 +167,45 @@ export const api = {
   runCanaryCheck: () =>
     fetchFromApi('/api/session/canary'),
 
-  getCuratedList: () =>
-    fetchFromApi('/api/session/curated-list'),
-
   getMediaSignedUrl: (path: string) =>
     fetchFromApi(`/api/media/signed-url?path=${encodeURIComponent(path)}`),
 
   // Trend-Driven Recommendations Engine
-  generateRecommendations: (
-    handle: string,
-    platform: string = 'instagram',
-    language?: string,
-    refresh: boolean = false
-  ) =>
+  generateRecommendations: (handle: string, platform: string = 'instagram', refresh: boolean = false) =>
     fetchFromApi('/api/recommendations/generate', {
       method: 'POST',
-      body: JSON.stringify({ handle, platform, language, refresh }),
+      body: JSON.stringify({
+        handle,
+        platform,
+        refresh,
+        // Posting windows are computed in the creator's own timezone
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      }),
     }),
+
+  chatWithImage: (formData: FormData) =>
+    fetchFromApi('/api/vision/chat', { method: 'POST', body: formData }),
 
   // FR-30 Audience Breakdown
   getAudience: (handle: string) =>
     fetchFromApi(`/api/accounts/${encodeURIComponent(handle)}/audience`),
 
   // FR-31 Data Export (CSV)
-  getCsvExportUrl: (handle: string) =>
-    `${API_BASE}/api/accounts/${encodeURIComponent(handle)}/export/csv`,
+  /** Downloads the CSV with the user's token (a plain link can't send the Authorization header). */
+  downloadCsvExport: async (handle: string) => {
+    const token = await apiTokenProvider?.();
+    const res = await fetch(`${API_BASE}/api/accounts/${encodeURIComponent(handle)}/export/csv`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      credentials: 'include',
+    });
+    if (!res.ok) throw new Error(`Export failed (${res.status})`);
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${handle}_metrics_export.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
 
   // FR-32 Competitive Analysis
   compareCompetitors: (handles: string[]) =>

@@ -6,26 +6,7 @@ import path from 'path';
 
 export const adminRouter = Router();
 
-// Middleware: Admin role check (FR-06)
-adminRouter.use((req: Request, res: Response, next) => {
-  const adminPassword = config.adminPassword || 'admin123';
-  const authHeader = req.headers['authorization'] || req.headers['x-admin-password'];
-  const cookieHeader = req.headers['cookie'] || '';
-  const hasCookie = cookieHeader.includes('admin_auth=true');
-
-  const isAuthorized =
-    hasCookie ||
-    authHeader === adminPassword ||
-    authHeader === `Bearer ${adminPassword}`;
-
-  if (!isAuthorized) {
-    return res.status(403).json({
-      error: 'Forbidden: Administrator privileges required (FR-06)',
-      status: 403,
-    });
-  }
-  next();
-});
+// Access is enforced in index.ts (requireAdmin: signed admin session cookie).
 
 /**
  * GET /api/admin/status

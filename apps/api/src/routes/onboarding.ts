@@ -2,6 +2,9 @@ import { Router, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { config } from '../config.js';
+import { sanitizeAndValidateHandle } from '../lib/security.js';
+import { generateJsonWithFallback } from '../lib/llm.js';
+import { requireClerkUser } from '../middleware/require-clerk-user.js';
 
 export const onboardingRouter = Router();
 
@@ -15,7 +18,7 @@ export const onboardingRouter = Router();
 //      captions, hashtags, engagement rates, media types, posting hours,
 //      follower tier, top-performing content, language scripts.
 //   2. It COMPUTES statistical summaries in TypeScript (zero guessing here).
-//   3. It PASSES those facts as a fully-structured evidence block to Gemini,
+//   3. It PASSES those facts as a fully-structured evidence block to the LLM,
 //      which is instructed to output ONLY conclusions that are traceable to
 //      the evidence block.  No hallucination, no defaults, no assumptions.
 //   4. Every output field is backed by a machine-computed evidence quote.
@@ -35,16 +38,21 @@ function getUserNicheFile(handle: string): string {
 }
 
 // ── POST /api/onboarding/user-profile ───────────────────────────────────────
-onboardingRouter.post('/user-profile', (req: Request, res: Response) => {
-  const { userId, handle, nicheData, languagePreference } = req.body;
+onboardingRouter.post('/user-profile', requireClerkUser, (req: Request, res: Response) => {
+  const { userId, handle, nicheData, languagePreference, accountType, growthGoal } = req.body;
   if (!userId || !handle) {
     return res.status(400).json({ error: 'userId and handle are required' });
+  }
+  if (userId !== res.locals.authenticatedUserId) {
+    return res.status(403).json({ error: 'Cannot modify another user profile' });
   }
 
   const profile = {
     userId,
     handle: handle.toLowerCase().replace(/^@/, ''),
     languagePreference: languagePreference || nicheData?.language_preference || 'English',
+    accountType: accountType || null,
+    growthGoal: growthGoal || null,
     nicheData: nicheData || null,
     updatedAt: new Date().toISOString(),
   };
@@ -54,8 +62,11 @@ onboardingRouter.post('/user-profile', (req: Request, res: Response) => {
 });
 
 // ── GET /api/onboarding/user-profile/:userId ────────────────────────────────
-onboardingRouter.get('/user-profile/:userId', (req: Request, res: Response) => {
+onboardingRouter.get('/user-profile/:userId', requireClerkUser, (req: Request, res: Response) => {
   const { userId } = req.params;
+  if (userId !== res.locals.authenticatedUserId) {
+    return res.status(403).json({ error: 'Cannot access another user profile' });
+  }
   const file = getUserAccountFile(userId);
   if (fs.existsSync(file)) {
     try {
@@ -490,50 +501,21 @@ Output ONLY valid JSON. No markdown, no backticks, no explanation outside the JS
   "summary": "..."
 }`;
 
-  const geminiApiKey = process.env.GEMINI_API_KEY || '';
-
   // ── 5. Call the LLM ────────────────────────────────────────────────────
-  if (geminiApiKey) {
-    const candidateModels = ['gemini-3.5-flash-lite', 'gemini-flash-latest', 'gemini-3.1-flash-lite'];
-    for (const model of candidateModels) {
-      try {
-        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiApiKey}`;
-        const aiResp = await fetch(geminiUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              temperature: 0.1,
-              maxOutputTokens: 800,
-            },
-          }),
-        });
-
-        if (!aiResp.ok) {
-          continue;
-        }
-
-        const aiData = await aiResp.json();
-        const rawText = aiData?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-        const cleanJsonText = rawText.replace(/```json/g, '').replace(/```/g, '').trim();
-
-        let parsedNiche: any = {};
-        try {
-          parsedNiche = JSON.parse(cleanJsonText);
-        } catch {
-          parsedNiche = buildFallbackFromSignals(cleanHandle, signals, langSignals, followerCount, bio, fullName);
-        }
-
-        const result = buildResult(cleanHandle, platform, posts.length, parsedNiche, signals, langSignals, followerCount);
-        fs.writeFileSync(getUserNicheFile(cleanHandle), JSON.stringify(result, null, 2));
-        return { success: true, nicheData: result };
-      } catch (error: any) {
-        console.error(`[NicheIQ] ${model} error:`, error.message);
-      }
-    }
+  const parsedNiche = await generateJsonWithFallback(
+    prompt,
+    {
+      geminiModels: ['gemini-3.5-flash-lite', 'gemini-flash-latest', 'gemini-3.1-flash-lite'],
+      temperature: 0.1,
+      maxOutputTokens: 800,
+    },
+    (value): value is Record<string, unknown> =>
+      typeof value === 'object' && value !== null && !Array.isArray(value)
+  );
+  if (parsedNiche) {
+    const result = buildResult(cleanHandle, platform, posts.length, parsedNiche, signals, langSignals, followerCount);
+    fs.writeFileSync(getUserNicheFile(cleanHandle), JSON.stringify(result, null, 2));
+    return { success: true, nicheData: result };
   }
 
   // ── 6. Offline fallback — still uses all computed signals, no guessing ─
@@ -876,8 +858,12 @@ function buildFallbackFromSignals(
 
 // ── GET /api/onboarding/niche/:handle ────────────────────────────────────────
 onboardingRouter.get('/niche/:handle', (req: Request, res: Response) => {
-  const { handle } = req.params;
-  const cleanHandle = handle.toLowerCase().replace(/^@/, '');
+  let cleanHandle: string;
+  try {
+    cleanHandle = sanitizeAndValidateHandle(req.params.handle);
+  } catch (err: any) {
+    return res.status(400).json({ error: err.message });
+  }
   const file = getUserNicheFile(cleanHandle);
   if (fs.existsSync(file)) {
     try {

@@ -1,5 +1,3 @@
-import fs from 'fs';
-import path from 'path';
 import sharp from 'sharp';
 import { Request, Response, NextFunction } from 'express';
 
@@ -27,7 +25,8 @@ export function sanitizeAndValidateHandle(rawHandle: unknown): string {
     throw new Error('Path traversal sequence detected in handle');
   }
 
-  if (!HANDLE_REGEX.test(trimmed)) {
+  // Instagram handles never start with a dot; this also rules out '.' and '..' as path segments.
+  if (!HANDLE_REGEX.test(trimmed) || trimmed.startsWith('.')) {
     throw new Error(`Invalid handle format: "${rawHandle}". Handle must be 1-30 chars matching /^[a-zA-Z0-9._]{1,30}$/`);
   }
 
@@ -47,7 +46,10 @@ export function createRateLimiter(options: RateLimiterOptions) {
   const requests = new Map<string, number[]>();
 
   return (req: Request, res: Response, next: NextFunction) => {
-    const ip = req.ip || req.socket.remoteAddress || 'unknown-ip';
+    // Per signed-in user when known (set by the app-level `authenticate`), else per IP.
+    const ip = res.locals.authenticatedUserId
+      ? `user:${res.locals.authenticatedUserId}`
+      : req.ip || req.socket.remoteAddress || 'unknown-ip';
     const now = Date.now();
     const timestamps = requests.get(ip) || [];
 

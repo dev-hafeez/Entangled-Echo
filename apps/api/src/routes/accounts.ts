@@ -2,11 +2,41 @@ import { Router, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { config } from '../config.js';
-import { getSupabaseAdmin } from '../lib/supabase.js';
+import { readJsonSafe, withFileLock, writeJsonAtomic } from '../lib/atomic-file.js';
 import { sanitizeAndValidateHandle } from '../lib/security.js';
 import { computePostDiagnostics } from '../lib/postDiagnostics.js';
+import { generatePostAIAnalysis } from '../lib/post-ai-analysis.js';
 
 export const accountsRouter = Router();
+
+const demoAudience = {
+  handle: 'biilalsphotography',
+  source: 'demo',
+  label: 'Illustrative demo data',
+  ageGender: [
+    { ageRange: '13-17', male: 4, female: 5, other: 1 },
+    { ageRange: '18-24', male: 18, female: 22, other: 1 },
+    { ageRange: '25-34', male: 20, female: 18, other: 1 },
+    { ageRange: '35-44', male: 7, female: 6, other: 0 },
+    { ageRange: '45-54', male: 2, female: 2, other: 0 },
+    { ageRange: '55-64', male: 1, female: 1, other: 0 },
+    { ageRange: '65+', male: 0, female: 1, other: 0 },
+  ],
+  countries: [
+    { country: 'Pakistan', percentage: 62 },
+    { country: 'United Arab Emirates', percentage: 9 },
+    { country: 'Saudi Arabia', percentage: 7 },
+    { country: 'United Kingdom', percentage: 5 },
+    { country: 'United States', percentage: 4 },
+  ],
+  cities: [
+    { city: 'Islamabad, Pakistan', percentage: 21 },
+    { city: 'Rawalpindi, Pakistan', percentage: 15 },
+    { city: 'Lahore, Pakistan', percentage: 9 },
+    { city: 'Karachi, Pakistan', percentage: 7 },
+    { city: 'Dubai, UAE', percentage: 4 },
+  ],
+};
 
 // Helper to load accounts and completeness metrics directly from local disk
 function getLocalAccounts() {
@@ -79,28 +109,7 @@ function getLocalAccounts() {
 
 // GET /api/accounts - List all accounts with completeness metrics
 accountsRouter.get('/', async (req: Request, res: Response) => {
-  // 1. Always load local accounts first for sub-millisecond, zero-timeout response
-  const localAccounts = getLocalAccounts();
-  if (localAccounts.length > 0) {
-    return res.json({ accounts: localAccounts });
-  }
-
-  // Fallback to Supabase only if local directory is empty
-  try {
-    const supabase = getSupabaseAdmin();
-    const { data: accounts, error: accErr } = await supabase
-      .from('accounts')
-      .select('*')
-      .order('created_at', { ascending: false });
-
-    if (accErr) {
-      return res.json({ accounts: [] });
-    }
-
-    return res.json({ accounts: accounts || [] });
-  } catch (err) {
-    return res.json({ accounts: [] });
-  }
+  return res.json({ accounts: getLocalAccounts() });
 });
 
 // GET /api/accounts/:handle - Profile and snapshots
@@ -112,31 +121,12 @@ accountsRouter.get('/:handle', async (req: Request, res: Response) => {
     return res.status(400).json({ error: err.message });
   }
 
-  // 1. Try local storage profile first
   const profileFile = path.join(config.localStorageDir, 'profiles', `${cleanHandle}.json`);
-  if (fs.existsSync(profileFile)) {
-    try {
-      const account = JSON.parse(fs.readFileSync(profileFile, 'utf-8'));
-      return res.json({ account, snapshots: [] });
-    } catch {}
-  }
-
-  // Fallback to Supabase
   try {
-    const supabase = getSupabaseAdmin();
-    const { data: account, error: accErr } = await supabase
-      .from('accounts')
-      .select('*')
-      .eq('handle', cleanHandle)
-      .single();
-
-    if (accErr || !account) {
-      return res.status(404).json({ error: 'Account not found' });
-    }
-
+    const account = JSON.parse(fs.readFileSync(profileFile, 'utf-8'));
     return res.json({ account, snapshots: [] });
-  } catch (err: any) {
-    return res.status(500).json({ error: err.message });
+  } catch {
+    return res.status(404).json({ error: 'Account not found' });
   }
 });
 
@@ -169,6 +159,19 @@ accountsRouter.get('/:handle/posts', async (req: Request, res: Response) => {
         1000;
       const diagnosticsMap = computePostDiagnostics(postsRaw || [], followersCount);
 
+      let nicheData: any = null;
+      const nicheFile = path.join(config.localStorageDir, 'niches', `${cleanHandle}.json`);
+      if (fs.existsSync(nicheFile)) {
+        try { nicheData = JSON.parse(fs.readFileSync(nicheFile, 'utf-8')); } catch {}
+      }
+
+      const aiMap = await generatePostAIAnalysis({
+        handle: cleanHandle,
+        account,
+        niche: nicheData,
+        posts: postsRaw || [],
+      });
+
       const formattedPosts = (postsRaw || []).map((p: any, idx: number) => {
         const shortcode = p.shortcode || '';
         const storagePaths = p.storagePaths || p.storage_paths || [
@@ -186,6 +189,7 @@ accountsRouter.get('/:handle/posts', async (req: Request, res: Response) => {
         const views_raw_str = p.viewsRawStr ?? p.views_raw_str ?? null;
         const postId = p.id || `local-${cleanHandle}-${shortcode}`;
 
+        const aiAnalysis = aiMap.get(postId) || aiMap.get(shortcode) || aiMap.get(p.id) || aiMap.get(`post-${idx}`);
         const diagnostic =
           diagnosticsMap.get(p.id) ||
           diagnosticsMap.get(shortcode) ||
@@ -193,10 +197,10 @@ accountsRouter.get('/:handle/posts', async (req: Request, res: Response) => {
           diagnosticsMap.get(`post-${idx}`) || {
             score: 75,
             tier: 'Average' as const,
-            why: 'Interaction volume aligns with baseline expectations for your audience tier.',
+            why: 'Post metrics are being prepared; available likes, comments, format, caption, and timing signals will be included in this explanation.',
             improvements: [
-              'Discovery: Add 3-5 niche hashtags to expand explore reach.',
-              'Conversation: Add an explicit question call-to-action in the caption.',
+              'Measurement: Connect all available post metrics to calculate a complete performance comparison.',
+              'Review: Use this post as a baseline and change only one variable in the next test.',
             ],
           };
 
@@ -236,8 +240,8 @@ accountsRouter.get('/:handle/posts', async (req: Request, res: Response) => {
           storage_paths: storagePaths,
           perf_score: diagnostic.score,
           perf_tier: diagnostic.tier,
-          score_why: diagnostic.why,
-          improvements: diagnostic.improvements,
+          score_why: aiAnalysis?.scoreWhy || diagnostic.why,
+          improvements: aiAnalysis?.improvements?.length ? aiAnalysis.improvements : diagnostic.improvements,
           post_snapshots: [
             {
               likes_count,
@@ -261,81 +265,21 @@ accountsRouter.get('/:handle/posts', async (req: Request, res: Response) => {
     }
   }
 
-  // Fallback to Supabase if not found locally
-  try {
-    const supabase = getSupabaseAdmin();
-    const { data: account, error: accErr } = await supabase
-      .from('accounts')
-      .select('id, handle')
-      .eq('handle', cleanHandle)
-      .single();
-
-    if (accErr || !account) {
-      return res.status(404).json({ error: 'Account not found' });
-    }
-
-    const { data: posts } = await supabase
-      .from('posts')
-      .select(`
-        *,
-        post_snapshots (
-          likes_count,
-          likes_source,
-          likes_raw_str,
-          comments_count,
-          comments_source,
-          comments_raw_str,
-          views_count,
-          views_source,
-          views_raw_str,
-          collected_at
-        ),
-        comments (
-          comment_id,
-          author,
-          text,
-          likes_count,
-          posted_at,
-          author_source,
-          text_source,
-          likes_source,
-          posted_at_source
-        )
-      `)
-      .eq('account_id', account.id)
-      .order('created_at', { ascending: false });
-
-    const rawList = posts || [];
-    const diagnosticsMap = computePostDiagnostics(rawList, (account as any)?.followers_count ?? 1000);
-    const enrichedPosts = rawList.map((p: any, idx: number) => {
-      const diag =
-        diagnosticsMap.get(p.id) ||
-        diagnosticsMap.get(p.shortcode) ||
-        diagnosticsMap.get(`post-${idx}`) || {
-          score: 75,
-          tier: 'Average' as const,
-          why: 'Interaction volume aligns with baseline expectations.',
-          improvements: ['Discovery: Add 3-5 niche hashtags.', 'Conversation: Ask an engaging CTA question.'],
-        };
-      return {
-        ...p,
-        perf_score: diag.score,
-        perf_tier: diag.tier,
-        score_why: diag.why,
-        improvements: diag.improvements,
-      };
-    });
-
-    return res.json({ account, posts: enrichedPosts });
-  } catch (err: any) {
-    return res.status(500).json({ error: err.message });
-  }
+  return res.status(404).json({ error: 'Account not found' });
 });
 
 // DELETE /api/accounts/:idOrHandle - Delete an account and its posts, snapshots, and media
 accountsRouter.delete('/:idOrHandle', async (req: Request, res: Response) => {
-  const { idOrHandle } = req.params;
-  const clean = idOrHandle.toLowerCase().replace(/^@/, '');
+  let clean: string;
+  try {
+    // A profile UUID or a handle; anything else is rejected before it touches the filesystem.
+    const raw = String(req.params.idOrHandle).trim().toLowerCase();
+    clean = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(raw)
+      ? raw
+      : sanitizeAndValidateHandle(raw);
+  } catch (err: any) {
+    return res.status(400).json({ error: err.message });
+  }
 
   let handle = clean;
   const profilesDir = path.join(config.localStorageDir, 'profiles');
@@ -352,7 +296,7 @@ accountsRouter.delete('/:idOrHandle', async (req: Request, res: Response) => {
         try {
           const prof = JSON.parse(fs.readFileSync(path.join(profilesDir, f), 'utf-8'));
           if (prof.id === clean || prof.handle?.toLowerCase() === clean) {
-            handle = prof.handle.toLowerCase();
+            handle = sanitizeAndValidateHandle(prof.handle);
             break;
           }
         } catch {}
@@ -379,21 +323,23 @@ accountsRouter.delete('/:idOrHandle', async (req: Request, res: Response) => {
     if (fs.existsSync(postsJsonPath)) fs.unlinkSync(postsJsonPath);
     if (fs.existsSync(accountMediaDir)) fs.rmSync(accountMediaDir, { recursive: true, force: true });
 
-    // 2. Remove any associated personal models
+    // 2. Remove the account's personal models: registry rows and their artifact files
     const modelsJsonPath = path.join(config.localStorageDir, 'models.json');
-    if (fs.existsSync(modelsJsonPath)) {
-      try {
-        const models = JSON.parse(fs.readFileSync(modelsJsonPath, 'utf-8'));
-        if (Array.isArray(models)) {
-          const filtered = models.filter((m) => m.account_handle?.toLowerCase() !== handle);
-          fs.writeFileSync(modelsJsonPath, JSON.stringify(filtered, null, 2));
-        }
-      } catch {}
-    }
+    const artifactsDir = path.join(config.projectRoot, 'services', 'ml', 'artifacts');
+    await withFileLock(modelsJsonPath, async () => {
+      const models = readJsonSafe<any[]>(modelsJsonPath, []);
+      const isThisAccount = (m: any) =>
+        m?.model_type === 'personal' && String(m.account_handle || m.accounts?.handle || '').toLowerCase() === handle;
+      for (const m of models.filter(isThisAccount)) {
+        const file = path.basename(String(m.artifact_path || ''));
+        if (file) fs.rmSync(path.join(artifactsDir, file), { force: true });
+      }
+      writeJsonAtomic(modelsJsonPath, models.filter((m) => !isThisAccount(m)));
+    });
 
-    const personalModelDir = path.join(config.localStorageDir, 'models', 'personal', handle);
-    if (fs.existsSync(personalModelDir)) {
-      fs.rmSync(personalModelDir, { recursive: true, force: true });
+    // Derived per-account caches
+    for (const dir of ['niches', 'recommendations']) {
+      fs.rmSync(path.join(config.localStorageDir, dir, `${handle}.json`), { force: true });
     }
   } catch (err: any) {
     return res.status(500).json({ error: `Failed to delete local account files: ${err.message}` });
@@ -416,7 +362,7 @@ accountsRouter.get('/:handle/audience', async (req: Request, res: Response) => {
   const audienceDir = path.join(config.localStorageDir, 'audiences');
   const audiencePath = path.join(audienceDir, `${cleanHandle}.json`);
 
-  // If real Graph API audience exists, return it
+  // Prefer official insights when available.
   if (fs.existsSync(audiencePath)) {
     try {
       const data = JSON.parse(fs.readFileSync(audiencePath, 'utf-8'));
@@ -426,7 +372,10 @@ accountsRouter.get('/:handle/audience', async (req: Request, res: Response) => {
     } catch {}
   }
 
-  // Do NOT fabricate synthetic numbers. Return null if no Graph API demographics exist.
+  if (config.dataMode !== 'live' && cleanHandle === demoAudience.handle) {
+    return res.json({ success: true, audience: demoAudience });
+  }
+
   return res.json({
     success: true,
     audience: null,
@@ -600,4 +549,3 @@ accountsRouter.get('/competitors/compare', async (req: Request, res: Response) =
     competitors: competitorsData,
   });
 });
-

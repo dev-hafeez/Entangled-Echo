@@ -1,6 +1,6 @@
+import { requireAdmin } from '../middleware/auth.js';
 import { Router, Request, Response } from 'express';
 import fs from 'fs';
-import path from 'path';
 import { chromium } from 'playwright';
 import { config } from '../config.js';
 import { runCanaryCheck } from '../scraper/canary.js';
@@ -21,7 +21,7 @@ sessionRouter.get('/status', async (req: Request, res: Response) => {
 
     const browser = await chromium.launchPersistentContext(profileDir, {
       headless: true,
-      args: ['--no-sandbox', '--disable-setuid-sandbox'],
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--password-store=basic'],
     });
 
     try {
@@ -63,24 +63,11 @@ sessionRouter.get('/status', async (req: Request, res: Response) => {
 });
 
 // GET /api/session/canary - Run pre-flight extraction canary on 3 known posts
-sessionRouter.get('/canary', async (req: Request, res: Response) => {
+// The canary launches a real browser scrape: admin only.
+sessionRouter.get('/canary', requireAdmin, async (req: Request, res: Response) => {
   try {
     const canaryResult = await runCanaryCheck();
     return res.json(canaryResult);
-  } catch (err: any) {
-    return res.status(500).json({ error: err.message });
-  }
-});
-
-// GET /api/session/curated-list - Return the curated deep-scrape list
-sessionRouter.get('/curated-list', (req: Request, res: Response) => {
-  try {
-    const listPath = path.join(config.projectRoot, 'scripts', 'curated_deep_scrape_list.json');
-    if (!fs.existsSync(listPath)) {
-      return res.status(404).json({ error: 'Curated list file not found' });
-    }
-    const data = JSON.parse(fs.readFileSync(listPath, 'utf-8'));
-    return res.json(data);
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }

@@ -1,5 +1,6 @@
 import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server';
 import { NextResponse } from 'next/server';
+import { ADMIN_COOKIE, verifyAdminSession } from '@/lib/admin-session';
 
 const isAdminApiRoute = createRouteMatcher([
   '/api/admin(.*)',
@@ -17,29 +18,12 @@ const isPublicRoute = createRouteMatcher([
 ]);
 
 export default clerkMiddleware(async (auth, req) => {
-  // Enforce FR-06: Restrict administrative actions; return 403 Forbidden for non-admin session
-  if (isAdminApiRoute(req)) {
-    const adminCookie = req.cookies.get('admin_auth')?.value;
-    const authHeader = req.headers.get('authorization') || req.headers.get('x-admin-password');
-    const expectedPassword = process.env.ADMIN_PASSWORD || 'admin123';
-
-    const isAdmin =
-      adminCookie === 'true' ||
-      authHeader === expectedPassword ||
-      authHeader === `Bearer ${expectedPassword}`;
-
-    if (!isAdmin) {
-      return new NextResponse(
-        JSON.stringify({
-          error: 'Forbidden: Administrator privileges required (FR-06)',
-          status: 403,
-        }),
-        {
-          status: 403,
-          headers: { 'content-type': 'application/json' },
-        }
-      );
-    }
+  // Enforce FR-06: administrative routes need a valid signed admin session (see lib/admin-session.ts).
+  if (isAdminApiRoute(req) && !(await verifyAdminSession(req.cookies.get(ADMIN_COOKIE)?.value))) {
+    return NextResponse.json(
+      { error: 'Forbidden: Administrator privileges required (FR-06)', status: 403 },
+      { status: 403 }
+    );
   }
 
   if (!isPublicRoute(req)) {

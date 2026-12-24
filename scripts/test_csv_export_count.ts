@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import http from 'http';
 import app from '../apps/api/src/index.js';
+import { ADMIN_COOKIE, signAdminSession } from './lib/admin-session.js';
 
 async function run() {
   console.log('================================================================');
@@ -29,7 +30,9 @@ async function run() {
       const storedPosts = JSON.parse(fs.readFileSync(postsPath, 'utf-8'));
       const expectedCount = Array.isArray(storedPosts) ? storedPosts.length : 0;
 
-      const res = await fetch(`${baseUrl}/api/accounts/${handle}/export/csv`);
+      const res = await fetch(`${baseUrl}/api/accounts/${handle}/export/csv`, {
+        headers: { cookie: `${ADMIN_COOKIE}=${signAdminSession()}` },
+      });
       if (!res.ok) {
         throw new Error(`Failed to export CSV for @${handle}: HTTP ${res.status} ${res.statusText}`);
       }

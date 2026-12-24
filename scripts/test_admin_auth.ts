@@ -1,5 +1,6 @@
 import http from 'http';
 import app from '../apps/api/src/index.js';
+import { ADMIN_COOKIE, signAdminSession } from './lib/admin-session.js';
 
 async function run() {
   console.log('================================================================');
@@ -24,48 +25,47 @@ async function run() {
     }
     console.log('  [PASS] Unauthenticated request correctly rejected with 403 Forbidden.\n');
 
-    // Test 2: GET /api/admin/queue with invalid password -> 403 Forbidden
-    console.log('Test 2: Requesting /api/admin/queue with wrong password...');
-    const res2 = await fetch(`${baseUrl}/api/admin/queue`, {
-      headers: { 'x-admin-password': 'wrong_password_123' },
-    });
-    console.log(`  HTTP Status: ${res2.status} (expected 403)`);
-    if (res2.status !== 403) {
-      throw new Error(`Expected HTTP 403, got ${res2.status}`);
+    // Test 2: legacy forgeable cookie and password headers are no longer accepted
+    console.log('Test 2: Requesting /api/admin/queue with forged cookie / password header...');
+    for (const headers of [
+      { cookie: 'admin_auth=true' },
+      { 'x-admin-password': process.env.ADMIN_PASSWORD || 'admin123' },
+      { cookie: `admin_session=${Date.now() + 60_000}.deadbeef` },
+    ]) {
+      const r = await fetch(`${baseUrl}/api/admin/queue`, { headers });
+      if (r.status !== 403) throw new Error(`Expected 403 for ${JSON.stringify(headers)}, got ${r.status}`);
     }
-    console.log('  [PASS] Invalid credentials correctly rejected with 403 Forbidden.\n');
+    console.log('  [PASS] Forged cookies and raw password headers rejected with 403.\n');
 
-    // Test 3: GET /api/admin/status with valid x-admin-password header -> 200 OK
-    console.log('Test 3: Requesting /api/admin/status with valid x-admin-password header...');
+    // Test 3: expired signed session -> 403
+    console.log('Test 3: Requesting /api/admin/status with an expired signed session...');
     const res3 = await fetch(`${baseUrl}/api/admin/status`, {
-      headers: { 'x-admin-password': 'admin123' },
+      headers: { cookie: `${ADMIN_COOKIE}=${signAdminSession(-1000)}` },
     });
-    console.log(`  HTTP Status: ${res3.status} (expected 200)`);
-    const body3 = await res3.json();
-    console.log('  Admin metrics response:', {
-      status: body3.status,
-      admin: body3.admin,
-      totalAccountsTracked: body3.totalAccountsTracked,
-    });
-    if (res3.status !== 200 || !body3.admin) {
-      throw new Error(`Expected HTTP 200 with admin=true, got ${res3.status}`);
-    }
-    console.log('  [PASS] Valid admin credentials accepted with 200 OK.\n');
+    if (res3.status !== 403) throw new Error(`Expected 403 for expired session, got ${res3.status}`);
+    console.log('  [PASS] Expired session rejected with 403.\n');
 
-    // Test 4: GET /api/admin/queue with admin_auth=true cookie -> 200 OK
-    console.log('Test 4: Requesting /api/admin/queue with admin_auth=true cookie...');
-    const res4 = await fetch(`${baseUrl}/api/admin/queue`, {
-      headers: { cookie: 'admin_auth=true' },
-    });
-    console.log(`  HTTP Status: ${res4.status} (expected 200)`);
+    // Test 4: valid signed session -> 200
+    console.log('Test 4: Requesting /api/admin/status and /queue with a valid signed session...');
+    const cookie = `${ADMIN_COOKIE}=${signAdminSession()}`;
+    const res4 = await fetch(`${baseUrl}/api/admin/status`, { headers: { cookie } });
     const body4 = await res4.json();
-    if (res4.status !== 200 || !body4.summary) {
-      throw new Error(`Expected HTTP 200 with queue summary, got ${res4.status}`);
-    }
-    console.log('  [PASS] Valid admin cookie accepted with 200 OK.\n');
+    if (res4.status !== 200 || !body4.admin) throw new Error(`Expected HTTP 200 with admin=true, got ${res4.status}`);
+    const res5 = await fetch(`${baseUrl}/api/admin/queue`, { headers: { cookie } });
+    const body5 = await res5.json();
+    if (res5.status !== 200 || !body5.summary) throw new Error(`Expected HTTP 200 with queue summary, got ${res5.status}`);
+    console.log('  [PASS] Valid signed admin session accepted with 200 OK.\n');
+
+    // Test 5: user routes need a signed-in user, destructive account/job routes need admin
+    console.log('Test 5: Non-admin access to user and destructive routes...');
+    const anon = await fetch(`${baseUrl}/api/accounts`);
+    if (anon.status !== 401) throw new Error(`Expected 401 for anonymous /api/accounts, got ${anon.status}`);
+    const del = await fetch(`${baseUrl}/api/jobs/some-job/cancel`, { method: 'POST' });
+    if (del.status !== 403) throw new Error(`Expected 403 for anonymous job cancel, got ${del.status}`);
+    console.log('  [PASS] Anonymous user routes 401, destructive routes 403.\n');
 
     console.log('================================================================');
-    console.log('   FR-06 VERIFICATION COMPLETE: ALL 4 ROLE-ACCESS TESTS PASSED   ');
+    console.log('   FR-06 VERIFICATION COMPLETE: ALL 5 ROLE-ACCESS TESTS PASSED   ');
     console.log('================================================================');
     process.exit(0);
   } finally {
