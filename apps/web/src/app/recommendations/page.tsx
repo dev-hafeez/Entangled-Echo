@@ -1,124 +1,159 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useUser } from '@clerk/nextjs';
 import Link from 'next/link';
 import {
   TrendingUp,
-  Sparkles,
+  FileText,
   Clock,
   Video,
   Layers,
   Image as ImageIcon,
   Copy,
   Check,
+  BookmarkPlus,
+  BookmarkCheck,
   ChevronRight,
   Flame,
   Globe,
   RefreshCw,
   Compass,
   Lightbulb,
+  Circle,
   Calendar,
-  ThumbsUp,
-  ThumbsDown,
-  Hash,
-  Share2,
-  Users,
+  X,
 } from 'lucide-react';
 import { api } from '@/lib/api';
 
-const AVAILABLE_LANGUAGES = [
-  { id: 'English', label: 'English' },
-  { id: 'Roman Urdu / Hindi', label: 'Roman Urdu / Hindi' },
-  { id: 'Urdu', label: 'Urdu (اردو)' },
-  { id: 'Hindi', label: 'Hindi (हिंदी)' },
-  { id: 'Spanish', label: 'Spanish (Español)' },
-  { id: 'Portuguese', label: 'Portuguese (Português)' },
-];
-
 export default function RecommendationsPage() {
   const { user, isLoaded } = useUser();
+  const sessionVersion = useRef(0);
   const [handle, setHandle] = useState<string>('');
-  const [availableAccounts, setAvailableAccounts] = useState<string[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [recsData, setRecsData] = useState<any>(null);
-  const [selectedLanguage, setSelectedLanguage] = useState<string>('English');
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [expandedRec, setExpandedRec] = useState<string>('rec_1');
+  const [expandedRec, setExpandedRec] = useState<string>('');
   const [activeTab, setActiveTab] = useState<'all' | 'reels' | 'carousels' | 'posts'>('all');
-  const [cardStyles, setCardStyles] = useState<Record<string, 'primary' | 'story' | 'punchy' | 'value'>>({});
-  const [feedbackState, setFeedbackState] = useState<Record<string, 'liked' | 'disliked'>>({});
+  const [scheduleRec, setScheduleRec] = useState<any>(null);
+  const [scheduleDateTime, setScheduleDateTime] = useState('');
+  const [scheduleCaption, setScheduleCaption] = useState('');
+  const [scheduleHashtags, setScheduleHashtags] = useState('');
+  const [scheduleSubmitting, setScheduleSubmitting] = useState(false);
+  const [scheduleError, setScheduleError] = useState('');
+  const [scheduleSuccess, setScheduleSuccess] = useState('');
+  const [savedDraftTitles, setSavedDraftTitles] = useState<Set<string>>(new Set());
+  const [savingDraftId, setSavingDraftId] = useState<string | null>(null);
+  const [saveDraftError, setSaveDraftError] = useState('');
 
-  // Load accounts and resolve handle on mount
+  // Load user handle and generate recommendations
   useEffect(() => {
-    // 1. Fetch available accounts for switcher
-    api.getAccounts()
-      .then((res) => {
-        const raw = res?.accounts || res || [];
-        const handles: string[] = raw
-          .map((a: any) => (typeof a === 'string' ? a : a.handle || a.username || ''))
-          .filter(Boolean);
-        const unique = Array.from(new Set(handles));
-        setAvailableAccounts(unique);
-      })
-      .catch(() => {});
+    const version = ++sessionVersion.current;
+    setHandle('');
+    setRecsData(null);
+    setSavedDraftTitles(new Set());
+    if (!isLoaded) return () => { sessionVersion.current += 1; };
+    if (!user) {
+      setLoading(false);
+      return () => { sessionVersion.current += 1; };
+    }
 
-    // 2. Resolve handle with priority: URL ?handle= -> active localStorage -> user profile -> default
-    let resolved = '';
-    const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
-    const qHandle = urlParams?.get('handle');
-
-    if (qHandle) {
-      resolved = qHandle.toLowerCase().replace(/^@/, '').trim();
-    } else {
-      const activeStored = typeof window !== 'undefined' ? localStorage.getItem('ee_active_handle') : null;
-      if (activeStored) {
-        resolved = activeStored;
-      } else if (user?.id) {
-        resolved = localStorage.getItem(`ee_handle_${user.id}`) || '';
+    const resolveHandle = async () => {
+      const userProfile = await api.getUserProfile(user.id).catch(() => null);
+      if (version !== sessionVersion.current) return;
+      const resolved = userProfile?.profile?.handle || '';
+      setHandle(resolved);
+      if (!resolved) {
+        setLoading(false);
+        return;
       }
-    }
+      loadSavedDrafts(resolved, version);
+      fetchRecommendations(resolved, false, version);
+    };
 
-    if (!resolved) {
-      resolved = 'bryanbaker_';
-    }
-
-    setHandle(resolved);
-    fetchRecommendations(resolved, selectedLanguage, false);
+    resolveHandle();
+    return () => { sessionVersion.current += 1; };
   }, [isLoaded, user]);
 
-  const handleAccountSwitch = (newHandle: string) => {
-    const clean = newHandle.toLowerCase().replace(/^@/, '').trim();
-    if (!clean || clean === handle) return;
-    setHandle(clean);
-    if (typeof window !== 'undefined') {
-      window.history.pushState({}, '', `?handle=${encodeURIComponent(clean)}`);
-      localStorage.setItem('ee_active_handle', clean);
-      if (user?.id) localStorage.setItem(`ee_handle_${user.id}`, clean);
+  const recommendationKey = (rec: any) => String(rec.title || rec.id || '').trim().toLowerCase();
+
+  const loadSavedDrafts = async (targetHandle: string, version = sessionVersion.current) => {
+    if (!user?.id) return;
+    try {
+      const result = await api.getScheduledPosts(user.id, targetHandle);
+      if (version !== sessionVersion.current) return;
+      const titles = (result?.posts || [])
+        .filter((post: any) => post.status === 'DRAFT' && post.recommendation?.title)
+        .map((post: any) => String(post.recommendation.title).trim().toLowerCase());
+      setSavedDraftTitles(new Set(titles));
+    } catch (error) {
+      console.error('Failed to load saved recommendation drafts:', error);
     }
-    fetchRecommendations(clean, selectedLanguage, false);
   };
 
-  const fetchRecommendations = async (targetHandle: string, lang?: string, forceRefresh: boolean = false) => {
-    setLoading(true);
-    const useLang = lang || selectedLanguage || 'English';
+  const saveRecommendationDraft = async (rec: any) => {
+    if (!user?.id || !handle) return;
+    const key = recommendationKey(rec);
+    if (savedDraftTitles.has(key)) return;
+
+    setSavingDraftId(String(rec.id));
+    setSaveDraftError('');
+    const hashtags = (rec.suggested_hashtags || [])
+      .map((tag: string) => String(tag).trim().replace(/^#/, ''))
+      .filter(Boolean);
+
     try {
-      const data = await api.generateRecommendations(targetHandle, 'instagram', useLang, forceRefresh);
-      setRecsData(data);
-      if (data?.language_preference) {
-        setSelectedLanguage(data.language_preference);
-      }
+      await api.createScheduledPost({
+        userId: user.id,
+        accountHandle: handle,
+        caption: rec.caption_draft || '',
+        hashtags,
+        mediaType: rec.recommended_format === 'video' || rec.recommended_format === 'reel'
+          ? 'video'
+          : rec.recommended_format === 'carousel'
+            ? 'carousel'
+            : 'image',
+        platform: 'instagram',
+        scheduledTime: new Date().toISOString(),
+        status: 'DRAFT',
+        aiSuggestedSlot: true,
+        confidenceScore: rec.niche_match_score || 85,
+        recommendation: {
+          title: rec.title || 'Saved recommendation',
+          rationale: rec.rationale || '',
+          recommended_format: rec.recommended_format || 'image',
+          recommended_day: rec.recommended_day || '',
+          optimal_posting_time: rec.optimal_posting_time || '',
+          niche_match_score: rec.niche_match_score,
+          creation_blueprint: rec.creation_blueprint || null,
+        },
+      });
+      setSavedDraftTitles((previous) => new Set(previous).add(key));
+    } catch (error) {
+      setSaveDraftError(error instanceof Error ? error.message : 'Could not save this recommendation.');
+    } finally {
+      setSavingDraftId(null);
+    }
+  };
+
+  const fetchRecommendations = async (
+    targetHandle: string,
+    refresh: boolean = false,
+    version = sessionVersion.current
+  ) => {
+    if (!targetHandle) {
+      setRecsData(null);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    try {
+      const data = await api.generateRecommendations(targetHandle, 'instagram', refresh);
+      if (version === sessionVersion.current) setRecsData(data);
     } catch (err) {
       console.error('Failed to load recommendations:', err);
     } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleLanguageChange = (newLang: string) => {
-    setSelectedLanguage(newLang);
-    if (handle) {
-      fetchRecommendations(handle, newLang, true);
+      if (version === sessionVersion.current) setLoading(false);
     }
   };
 
@@ -128,27 +163,96 @@ export default function RecommendationsPage() {
     setTimeout(() => setCopiedId(null), 2000);
   };
 
-  const handleFeedback = async (rec: any, accepted: boolean) => {
-    const recId = rec.id;
-    setFeedbackState((prev) => ({
-      ...prev,
-      [recId]: accepted ? 'liked' : 'disliked',
-    }));
+  const openScheduleEditor = (rec: any) => {
+    setScheduleRec(rec);
+    setScheduleCaption(rec.caption_draft || '');
+    setScheduleHashtags((rec.suggested_hashtags || []).join(' '));
+    setScheduleError('');
+    setScheduleSuccess('');
+
+    const now = new Date();
+    const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const suggestedDay = String(rec.recommended_day || 'Wednesday').split(/[ (]/)[0];
+    const desiredDay = dayNames.indexOf(suggestedDay);
+
+    const timeMatch = String(rec.optimal_posting_time || '').match(/(\d{1,2}):(\d{2})\s*(AM|PM)/i);
+    let hour = 18;
+    if (timeMatch) {
+      hour = parseInt(timeMatch[1], 10) % 12;
+      if (timeMatch[3].toUpperCase() === 'PM') hour += 12;
+    }
+
+    const target = new Date(now);
+    if (desiredDay >= 0) {
+      let delta = (desiredDay - target.getDay() + 7) % 7;
+      if (delta === 0) delta = 7;
+      target.setDate(target.getDate() + delta);
+    } else {
+      target.setDate(target.getDate() + 1);
+    }
+    target.setHours(hour, 0, 0, 0);
+
+    const localValue = new Date(target.getTime() - target.getTimezoneOffset() * 60000)
+      .toISOString()
+      .slice(0, 16);
+    setScheduleDateTime(localValue);
+  };
+
+  const submitSchedule = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!scheduleRec || !scheduleDateTime || !scheduleCaption.trim()) {
+      setScheduleError('Choose a date and add a caption before scheduling.');
+      return;
+    }
+
+    const scheduledTime = new Date(scheduleDateTime);
+    if (Number.isNaN(scheduledTime.getTime()) || scheduledTime <= new Date()) {
+      setScheduleError('Choose a future date and time.');
+      return;
+    }
+
+    setScheduleSubmitting(true);
+    setScheduleError('');
+    setScheduleSuccess('');
+
+    const hashtags = scheduleHashtags
+      .split(/\s+/)
+      .map((tag) => tag.trim().replace(/^#/, ''))
+      .filter(Boolean);
 
     try {
-      await fetch('/api/recommendations/feedback', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          handle,
-          recommendationId: recId,
-          accepted,
-          mediaType: rec.recommended_format,
-          topic: rec.trend_topic,
-        }),
+      await api.createScheduledPost({
+        userId: user!.id,
+        accountHandle: handle,
+        caption: scheduleCaption.trim(),
+        hashtags,
+        mediaType: scheduleRec.recommended_format === 'video' || scheduleRec.recommended_format === 'reel'
+          ? 'video'
+          : scheduleRec.recommended_format === 'carousel'
+            ? 'carousel'
+            : 'image',
+        platform: 'instagram',
+        scheduledTime: scheduledTime.toISOString(),
+        status: 'SCHEDULED',
+        aiSuggestedSlot: true,
+        confidenceScore: scheduleRec.niche_match_score || 85,
       });
-    } catch (e) {
-      console.warn('Feedback submission error:', e);
+
+      setScheduleSuccess('Post added to your calendar.');
+
+      if ('Notification' in window && Notification.permission === 'default') {
+        await Notification.requestPermission().catch(() => undefined);
+      } else if ('Notification' in window && Notification.permission === 'granted') {
+        new Notification('Post scheduled', {
+          body: `Your ${scheduleRec.recommended_format} post for @${handle} was added to the calendar.`,
+        });
+      }
+
+      setTimeout(() => setScheduleRec(null), 900);
+    } catch (error: any) {
+      setScheduleError(error.message || 'Could not add this post to the calendar.');
+    } finally {
+      setScheduleSubmitting(false);
     }
   };
 
@@ -173,77 +277,32 @@ export default function RecommendationsPage() {
     }) || [];
 
   return (
-    <div className="max-w-[1150px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8 pb-16">
+    <div className="max-w-[1536px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8 pb-16">
       {/* Top Header & Context Bar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#e3e8e1] pb-6">
         <div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold uppercase tracking-wider text-[#285a49] bg-[#eef6eb] px-2.5 py-1 rounded-full border border-[#cbe2c5] flex items-center gap-1.5">
-              <Flame className="w-3.5 h-3.5 text-[#285a49]" />
-              Live Trends &amp; Niche Blueprint
-            </span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1b3026] mt-2 tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-[#1b3026] tracking-tight">
             AI Content Recommendations
           </h1>
           <p className="text-sm text-[#55635a] mt-1 max-w-2xl leading-relaxed">
-            Correlated against live search trends, platform viral topics, your calibrated statistical format lift, and optimal posting timelines.
+            Simple ideas tailored to your account, with a suggested format and time to post.
           </p>
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
-          {/* Creator Account Switcher */}
-          <div className="flex items-center gap-1.5 bg-[#f0f4ee] border border-[#d8e0d5] px-2.5 py-1 rounded-lg text-xs font-semibold text-[#20372d]">
-            <Users className="w-3.5 h-3.5 text-[#285a49]" />
-            <select
-              value={handle}
-              onChange={(e) => handleAccountSwitch(e.target.value)}
-              disabled={loading}
-              className="bg-transparent text-xs font-semibold text-[#1b3026] focus:outline-none cursor-pointer pr-1"
-            >
-              {availableAccounts.length > 0 ? (
-                availableAccounts.map((acc) => (
-                  <option key={acc} value={acc}>
-                    @{acc}
-                  </option>
-                ))
-              ) : (
-                <option value={handle}>@{handle}</option>
-              )}
-            </select>
-          </div>
-
-          {/* Language Selector Dropdown */}
-          <div className="flex items-center gap-1.5 bg-[#f0f4ee] border border-[#d8e0d5] px-2.5 py-1 rounded-lg text-xs font-semibold text-[#20372d]">
-            <Globe className="w-3.5 h-3.5 text-[#285a49]" />
-            <select
-              value={selectedLanguage}
-              onChange={(e) => handleLanguageChange(e.target.value)}
-              disabled={loading}
-              className="bg-transparent text-xs font-semibold text-[#1b3026] focus:outline-none cursor-pointer pr-1"
-            >
-              {AVAILABLE_LANGUAGES.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
+          {handle && (
+            <div className="flex items-center gap-1.5 bg-[#f0f4ee] border border-[#d8e0d5] px-3 py-1.5 rounded-full text-xs font-semibold text-[#20372d]">
+              <span>@{handle}</span>
+            </div>
+          )}
           <button
-            onClick={() => handle && fetchRecommendations(handle, selectedLanguage, true)}
+            onClick={() => handle && fetchRecommendations(handle, true)}
             disabled={loading}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#20372d] border border-[#20372d] hover:bg-white hover:text-[#20372d] hover:border-[#20372d] rounded-lg transition-colors shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49]"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>Regenerate</span>
+            <span>Refresh ideas</span>
           </button>
-          <Link
-            href="/dashboard"
-            className="px-3 py-1.5 text-xs font-semibold text-white bg-[#20372d] border border-[#20372d] hover:bg-white hover:text-[#20372d] hover:border-[#20372d] rounded-lg transition-colors shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49]"
-          >
-            Back to Dashboard
-          </Link>
         </div>
       </div>
 
@@ -252,85 +311,110 @@ export default function RecommendationsPage() {
           <div className="w-10 h-10 border-4 border-[#e3e8e1] border-t-[#20372d] rounded-full animate-spin" />
           <div className="text-center space-y-1">
             <p className="text-sm font-semibold text-[#1b3026]">
-              Synthesizing live Google search trends with your {recsData?.user_niche || 'niche'} voice...
+              Finding ideas for your account...
             </p>
             <p className="text-xs text-[#748379]">
-              Drafting personalized captions, hook lines, and production blueprints in {selectedLanguage}
+              This usually takes a few seconds.
             </p>
           </div>
         </div>
+      ) : !handle ? (
+        <div className="rounded-xl border border-dashed border-[#d8e0d5] bg-white px-6 py-14 text-center">
+          <h2 className="text-lg font-bold text-[#1b3026]">Connect your Instagram account</h2>
+          <p className="mx-auto mt-2 max-w-md text-sm text-[#55635a]">
+            Recommendations will appear here after you link an account to your profile.
+          </p>
+          <Link
+            href="/dashboard?change_account=1"
+            className="mt-5 inline-flex rounded-lg bg-[#20372d] px-4 py-2 text-sm font-semibold text-white hover:bg-[#285a49]"
+          >
+            Connect Instagram
+          </Link>
+        </div>
       ) : (
         <>
+          {saveDraftError && (
+            <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
+              {saveDraftError}
+            </p>
+          )}
           {/* Creator Intel Highlights Strip */}
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <div className="p-4 rounded-xl border border-[#e3e8e1] bg-white shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 flex items-start gap-3">
-              <div className="p-2.5 rounded-lg bg-[#f0f4ee] border border-[#d8e0d5] text-[#285a49] shrink-0">
+            <div className="p-4 rounded-xl border-2 border-[#151515] bg-green-300 shadow-[4px_4px_0_#151515] hover:-translate-y-0.5 hover:translate-x-0.5 transition-all duration-200 flex items-start gap-3">
+              <div className="p-2.5 rounded-lg bg-white border-2 border-[#151515] text-[#151515] shrink-0">
                 <Compass className="w-5 h-5" />
               </div>
               <div className="space-y-0.5">
-                <span className="text-xs text-[#748379] font-medium">Classified Niche</span>
+                <span className="text-xs font-semibold text-[#151515]">Classified Niche</span>
                 <div className="text-sm font-bold text-[#1b3026] leading-tight">
                   {recsData?.user_niche || 'Digital Creator'}
                 </div>
               </div>
             </div>
 
-            <div className="p-4 rounded-xl border border-[#e3e8e1] bg-white shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 flex items-start gap-3">
-              <div className="p-2.5 rounded-lg bg-[#eef6eb] border border-[#cbe2c5] text-[#285a49] shrink-0">
+            <div className="p-4 rounded-xl border-2 border-[#151515] bg-[#79d7ff] shadow-[4px_4px_0_#151515] hover:-translate-y-0.5 hover:translate-x-0.5 transition-all duration-200 flex items-start gap-3">
+              <div className="p-2.5 rounded-lg bg-white border-2 border-[#151515] text-[#151515] shrink-0">
                 <TrendingUp className="w-5 h-5" />
               </div>
               <div className="space-y-0.5">
-                <span className="text-xs text-[#748379] font-medium">Recommended Format</span>
+                <span className="text-xs font-semibold text-[#151515]">Recommended Format</span>
                 <div className="text-sm font-bold text-[#1b3026] capitalize leading-tight flex items-center gap-1.5">
                   {formatIcon(recsData?.dominant_format_recommendation)}
                   <span>{recsData?.dominant_format_recommendation || 'Reels'}</span>
                 </div>
+                {recsData?.insights?.format?.summary && (
+                  <p className="text-[11px] leading-snug text-[#151515]/80">
+                    {recsData.insights.format.summary}
+                  </p>
+                )}
               </div>
             </div>
 
-            <div className="p-4 rounded-xl border border-[#e3e8e1] bg-white shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 flex items-start gap-3">
-              <div className="p-2.5 rounded-lg bg-[#f0f4ee] border border-[#d8e0d5] text-[#285a49] shrink-0">
+            <div className="p-4 rounded-xl border-2 border-[#151515] bg-[#f58ac7] shadow-[4px_4px_0_#151515] hover:-translate-y-0.5 hover:translate-x-0.5 transition-all duration-200 flex items-start gap-3">
+              <div className="p-2.5 rounded-lg bg-white border-2 border-[#151515] text-[#151515] shrink-0">
                 <Clock className="w-5 h-5" />
               </div>
               <div className="space-y-0.5">
-                <span className="text-xs text-[#748379] font-medium">Peak Engagement Window</span>
+                <span className="text-xs font-semibold text-[#151515]">
+                  {recsData?.insights?.timing?.source === 'own_posts'
+                    ? 'Peak Engagement Window'
+                    : 'Suggested Posting Window'}
+                </span>
                 <div className="text-sm font-bold text-[#1b3026] leading-tight">
                   {recsData?.optimal_time_window || '6:00 PM - 8:00 PM UTC'}
                 </div>
+                {recsData?.insights?.timing?.summary && (
+                  <p className="text-[11px] leading-snug text-[#151515]/80">
+                    {recsData.insights.timing.summary}
+                  </p>
+                )}
               </div>
             </div>
 
-            <div className="p-4 rounded-xl border border-[#e3e8e1] bg-white shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 flex items-start gap-3">
-              <div className="p-2.5 rounded-lg bg-[#eef6eb] border border-[#cbe2c5] text-[#285a49] shrink-0">
+            <div className="p-4 rounded-xl border-2 border-[#151515] bg-[#8e75f9] shadow-[4px_4px_0_#151515] hover:-translate-y-0.5 hover:translate-x-0.5 transition-all duration-200 flex items-start gap-3">
+              <div className="p-2.5 rounded-lg bg-white border-2 border-[#151515] text-[#151515] shrink-0">
                 <Globe className="w-5 h-5" />
               </div>
               <div className="space-y-0.5">
-                <span className="text-xs text-[#748379] font-medium">Target Language</span>
+                <span className="text-xs font-semibold text-[#151515]">Target Language</span>
                 <div className="text-sm font-bold text-[#1b3026] leading-tight">
-                  {selectedLanguage}
+                  {recsData?.language_preference || 'English'}
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Niche & Content Pillars Banner */}
-          {recsData?.content_pillars && recsData.content_pillars.length > 0 && (
-            <div className="flex items-center gap-2 flex-wrap text-xs text-[#55635a] bg-white p-3.5 rounded-xl border border-[#e3e8e1] shadow-xs">
-              <span className="font-bold text-[#1b3026] flex items-center gap-1.5 shrink-0">
-                <Compass className="w-3.5 h-3.5 text-[#285a49]" />
-                Analyzed Content Pillars for @{handle}:
-              </span>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {recsData.content_pillars.map((pillar: string, pIdx: number) => (
-                  <span
-                    key={pIdx}
-                    className="bg-[#f0f4ee] text-[#20372d] border border-[#d8e0d5] px-2.5 py-0.5 rounded-full font-medium"
-                  >
-                    {pillar}
-                  </span>
-                ))}
-              </div>
-            </div>
+          {recsData?.insights?.confidence === 'low' && (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+              Only {recsData.insights.posts_analyzed} post(s) analysed so far, so these ideas are
+              starting points rather than proven patterns. Sync more posts for sharper recommendations.
+            </p>
+          )}
+          {recsData?.generator === 'offline' && (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+              The AI writer is unavailable, so these ideas come straight from your top posts and
+              pillars without drafted captions. Refresh in a moment to try again.
+            </p>
           )}
 
           {/* Live Google Trends Real-Time Ticker */}
@@ -338,7 +422,7 @@ export default function RecommendationsPage() {
             <div className="p-3.5 bg-[#f0f4ee] border border-[#d8e0d5] rounded-xl flex flex-col md:flex-row md:items-center gap-3 text-xs shadow-xs">
               <div className="flex items-center gap-2 font-bold text-[#1b3026] shrink-0">
                 <Flame className="w-4 h-4 text-[#285a49]" />
-                <span>Live Google Search Trends:</span>
+                <span>Live trends related to your niche:</span>
               </div>
               <div className="flex items-center gap-2 overflow-x-auto py-0.5">
                 {recsData.live_trend_signals.map((trend: any, idx: number) => {
@@ -370,8 +454,8 @@ export default function RecommendationsPage() {
                 onClick={() => setActiveTab('all')}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49] ${
                   activeTab === 'all'
-                    ? 'bg-[#20372d] text-white border border-[#20372d] shadow-sm'
-                    : 'bg-[#f0f4ee] text-[#55635a] border border-transparent hover:border-[#d8e0d5] hover:text-[#1b3026]'
+                    ? 'bg-green-300 text-[#151515] border-2 border-[#151515] shadow-[3px_3px_0_#151515]'
+                    : 'bg-white text-[#55635a] border-2 border-[#151515] hover:bg-green-300 hover:text-[#151515]'
                 }`}
               >
                 All Opportunities ({recsData?.recommendations?.length || 0})
@@ -380,8 +464,8 @@ export default function RecommendationsPage() {
                 onClick={() => setActiveTab('reels')}
                 className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49] ${
                   activeTab === 'reels'
-                    ? 'bg-[#20372d] text-white border border-[#20372d] shadow-sm'
-                    : 'bg-[#f0f4ee] text-[#55635a] border border-transparent hover:border-[#d8e0d5] hover:text-[#1b3026]'
+                    ? 'bg-[#79d7ff] text-[#151515] border-2 border-[#151515] shadow-[3px_3px_0_#151515]'
+                    : 'bg-white text-[#55635a] border-2 border-[#151515] hover:bg-[#79d7ff] hover:text-[#151515]'
                 }`}
               >
                 <Video className="w-3.5 h-3.5" />
@@ -391,8 +475,8 @@ export default function RecommendationsPage() {
                 onClick={() => setActiveTab('carousels')}
                 className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49] ${
                   activeTab === 'carousels'
-                    ? 'bg-[#20372d] text-white border border-[#20372d] shadow-sm'
-                    : 'bg-[#f0f4ee] text-[#55635a] border border-transparent hover:border-[#d8e0d5] hover:text-[#1b3026]'
+                    ? 'bg-[#f58ac7] text-[#151515] border-2 border-[#151515] shadow-[3px_3px_0_#151515]'
+                    : 'bg-white text-[#55635a] border-2 border-[#151515] hover:bg-[#f58ac7] hover:text-[#151515]'
                 }`}
               >
                 <Layers className="w-3.5 h-3.5" />
@@ -402,8 +486,8 @@ export default function RecommendationsPage() {
                 onClick={() => setActiveTab('posts')}
                 className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49] ${
                   activeTab === 'posts'
-                    ? 'bg-[#20372d] text-white border border-[#20372d] shadow-sm'
-                    : 'bg-[#f0f4ee] text-[#55635a] border border-transparent hover:border-[#d8e0d5] hover:text-[#1b3026]'
+                    ? 'bg-[#8e75f9] text-white border-2 border-[#151515] shadow-[3px_3px_0_#151515]'
+                    : 'bg-white text-[#55635a] border-2 border-[#151515] hover:bg-[#8e75f9] hover:text-white'
                 }`}
               >
                 <ImageIcon className="w-3.5 h-3.5" />
@@ -411,329 +495,194 @@ export default function RecommendationsPage() {
               </button>
             </div>
 
-            <div className="text-xs text-[#748379] font-medium hidden sm:block">
-              Matched against Live Search Trends in {selectedLanguage}
-            </div>
           </div>
 
           {/* Recommendations Content Cards */}
           <div className="space-y-6">
             {filteredRecs.map((rec: any, idx: number) => {
               const isExpanded = expandedRec === rec.id;
-              const currentStyle = cardStyles[rec.id] || 'primary';
-
-              // Determine current caption based on active variation tab
-              let displayCaption = rec.caption_draft || '';
-              if (currentStyle === 'story' && rec.caption_variations?.story_style) {
-                displayCaption = rec.caption_variations.story_style;
-              } else if (currentStyle === 'punchy' && rec.caption_variations?.punchy_style) {
-                displayCaption = rec.caption_variations.punchy_style;
-              } else if (currentStyle === 'value' && rec.caption_variations?.value_style) {
-                displayCaption = rec.caption_variations.value_style;
-              }
-
-              const allTags = Array.isArray(rec.suggested_hashtags) ? rec.suggested_hashtags.join(' ') : '';
-
               return (
                 <div
                   key={rec.id || idx}
                   className="rounded-2xl border border-[#e3e8e1] bg-white shadow-sm hover:shadow-md transition-all duration-200 overflow-hidden"
                 >
                   {/* Top Opportunity Bar */}
-                  <div className="p-6 border-b border-[#e3e8e1] flex flex-col md:flex-row md:items-center justify-between gap-4 bg-[#fbfaf8]">
-                    <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-bold uppercase tracking-wider text-[#20372d] bg-[#f0f4ee] border border-[#d8e0d5] px-2.5 py-0.5 rounded-full">
-                          Opportunity #{idx + 1}
-                        </span>
-                        <span className="text-xs font-semibold text-[#285a49] bg-[#eef6eb] px-2.5 py-0.5 rounded-full border border-[#cbe2c5]">
-                          {rec.niche_match_score}% Niche Match
-                        </span>
-                        <span className="text-xs font-semibold text-[#20372d] bg-[#f0f4ee] px-2.5 py-0.5 rounded-full border border-[#d8e0d5]">
-                          {rec.format_lift}
-                        </span>
-                        <span className="text-xs font-bold text-[#285a49] bg-[#eef6eb] border border-[#cbe2c5] px-2.5 py-0.5 rounded-full flex items-center gap-1">
-                          <Flame className="w-3.5 h-3.5 text-[#285a49]" />
-                          {rec.trend_source || 'Google Trends (Live)'}
-                        </span>
-                        {rec.trend_traffic && (
-                          <span className="text-xs font-semibold text-[#1b3026] bg-[#f0f4ee] border border-[#d8e0d5] px-2 py-0.5 rounded-full flex items-center gap-1">
-                            <TrendingUp className="w-3 h-3 text-[#285a49]" />
-                            {rec.trend_traffic}
+                  <div className="p-5 sm:p-6 flex flex-col gap-4 bg-white">
+                    <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-semibold text-[#285a49] bg-[#eef6eb] px-2.5 py-1 rounded-full border border-[#cbe2c5]">
+                            {rec.basis === 'trend' && rec.trend_topic
+                              ? `Live trend: ${rec.trend_topic}`
+                              : rec.basis === 'top_post'
+                                ? 'Builds on one of your top posts'
+                                : rec.pillar
+                                  ? `${rec.pillar} pillar`
+                                  : 'Recommended for your audience'}
                           </span>
-                        )}
-                      </div>
-
-                      <h3 className="text-xl font-bold text-[#1b3026] tracking-tight">
-                        {rec.title}
-                      </h3>
-
-                      {rec.trend_news_context && (
-                        <div className="text-xs text-[#55635a] bg-white border border-[#e3e8e1] rounded-lg px-3 py-1.5 flex items-center gap-2 max-w-3xl shadow-xs">
-                          <Globe className="w-3.5 h-3.5 text-[#285a49] shrink-0" />
-                          <span className="font-semibold text-[#1b3026] shrink-0">Live Search Driver:</span>
-                          <span className="truncate">{rec.trend_news_context}</span>
                         </div>
-                      )}
-
-                      {/* Synergy explanation: Why this trend connects to the creator's niche */}
-                      <div className="p-3 bg-[#f7f9f6] border border-[#e3e8e1] rounded-xl text-xs text-[#374e43] leading-relaxed max-w-3xl">
-                        <span className="font-bold text-[#1b3026]">Niche Synergy: </span>
-                        <span>{rec.synergy_explanation || rec.rationale}</span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 flex-wrap">
-                      {/* FR-24 Accept / Reject Feedback */}
-                      <div className="flex items-center gap-1 bg-[#f0f4ee] border border-[#d8e0d5] rounded-lg p-1">
-                        <button
-                          onClick={() => handleFeedback(rec, true)}
-                          title="Like this recommendation style"
-                          className={`p-1.5 rounded transition-colors ${
-                            feedbackState[rec.id] === 'liked'
-                              ? 'bg-[#285a49] text-white'
-                              : 'text-[#55635a] hover:text-[#1b3026] hover:bg-white'
-                          }`}
-                        >
-                          <ThumbsUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          onClick={() => handleFeedback(rec, false)}
-                          title="Dislike / Downrank this style"
-                          className={`p-1.5 rounded transition-colors ${
-                            feedbackState[rec.id] === 'disliked'
-                              ? 'bg-rose-600 text-white'
-                              : 'text-[#55635a] hover:text-[#1b3026] hover:bg-white'
-                          }`}
-                        >
-                          <ThumbsDown className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-
-                      <button
-                        onClick={() => setExpandedRec(isExpanded ? '' : rec.id)}
-                        className="px-3.5 py-2 text-xs font-semibold text-white bg-[#20372d] border border-[#20372d] hover:bg-white hover:text-[#20372d] hover:border-[#20372d] rounded-lg transition-colors shadow-sm flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49]"
-                      >
-                        <span>{isExpanded ? 'Collapse Blueprint' : 'Creation Blueprint'}</span>
-                        <ChevronRight className={`w-3.5 h-3.5 transition-transform ${isExpanded ? 'rotate-90' : ''}`} />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Strategy & Timing Overview */}
-                  <div className="p-6 grid grid-cols-1 md:grid-cols-3 gap-6 border-b border-[#e3e8e1]">
-                    <div className="space-y-1">
-                      <span className="text-xs text-[#748379] font-semibold uppercase tracking-wider">
-                        Recommended Media Type
-                      </span>
-                      <div className="flex items-center gap-2 text-sm font-bold text-[#1b3026] capitalize">
-                        {formatIcon(rec.recommended_format)}
-                        <span>{rec.recommended_format}</span>
-                      </div>
-                      <p className="text-xs text-[#748379]">
-                        Higher retention &amp; algorithmic discovery
-                      </p>
-                    </div>
-
-                    <div className="space-y-1">
-                      <span className="text-xs text-[#748379] font-semibold uppercase tracking-wider">
-                        Optimal Posting Time
-                      </span>
-                      <div className="flex items-center gap-2 text-sm font-bold text-[#1b3026]">
-                        <Clock className="w-4 h-4 text-[#285a49]" />
-                        <span>{rec.optimal_posting_time}</span>
-                      </div>
-                      <p className="text-xs text-[#748379]">
-                        Calibrated from your audience peak reach
-                      </p>
-                    </div>
-
-                    <div className="space-y-1">
-                      <span className="text-xs text-[#748379] font-semibold uppercase tracking-wider">
-                        Suggested Timeline Day
-                      </span>
-                      <div className="flex items-center gap-2 text-sm font-bold text-[#1b3026]">
-                        <Calendar className="w-4 h-4 text-[#347761]" />
-                        <span>{rec.recommended_day}</span>
-                      </div>
-                      <p className="text-xs text-[#748379]">
-                        Highest weekly engagement surge
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Hook Lines for Video/Reels Overlays */}
-                  {Array.isArray(rec.hook_lines) && rec.hook_lines.length > 0 && (
-                    <div className="px-6 py-4 bg-[#f8faf7] border-b border-[#e3e8e1] space-y-2">
-                      <span className="text-[11px] font-bold text-[#285a49] uppercase tracking-wider flex items-center gap-1.5">
-                        <Sparkles className="w-3.5 h-3.5" />
-                        Video On-Screen Hook Ideas (First 3 Seconds)
-                      </span>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                        {rec.hook_lines.map((hook: string, hIdx: number) => (
-                          <div
-                            key={hIdx}
-                            onClick={() => handleCopy(hook, `hook_${rec.id}_${hIdx}`)}
-                            className="p-2.5 rounded-lg bg-white border border-[#d8e0d5] text-xs font-semibold text-[#1b3026] flex items-center justify-between gap-2 cursor-pointer hover:border-[#285a49] hover:bg-[#f0f4ee] transition-colors"
-                          >
-                            <span className="truncate">"{hook}"</span>
-                            <span className="text-[10px] font-mono text-[#285a49] shrink-0">
-                              {copiedId === `hook_${rec.id}_${hIdx}` ? 'Copied!' : 'Click to copy'}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Caption Variations & Interactive Draft Box */}
-                  <div className="p-6 space-y-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      {/* Caption Style Switcher Tabs */}
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-xs font-bold text-[#1b3026] mr-1">Caption Style:</span>
-                        <button
-                          onClick={() => setCardStyles((prev) => ({ ...prev, [rec.id]: 'primary' }))}
-                          className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
-                            currentStyle === 'primary'
-                              ? 'bg-[#20372d] text-white'
-                              : 'bg-[#f0f4ee] text-[#55635a] hover:text-[#1b3026]'
-                          }`}
-                        >
-                          Complete Post
-                        </button>
-                        <button
-                          onClick={() => setCardStyles((prev) => ({ ...prev, [rec.id]: 'story' }))}
-                          className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
-                            currentStyle === 'story'
-                              ? 'bg-[#20372d] text-white'
-                              : 'bg-[#f0f4ee] text-[#55635a] hover:text-[#1b3026]'
-                          }`}
-                        >
-                          Story / Personal
-                        </button>
-                        <button
-                          onClick={() => setCardStyles((prev) => ({ ...prev, [rec.id]: 'punchy' }))}
-                          className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
-                            currentStyle === 'punchy'
-                              ? 'bg-[#20372d] text-white'
-                              : 'bg-[#f0f4ee] text-[#55635a] hover:text-[#1b3026]'
-                          }`}
-                        >
-                          Short &amp; Punchy
-                        </button>
-                        <button
-                          onClick={() => setCardStyles((prev) => ({ ...prev, [rec.id]: 'value' }))}
-                          className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
-                            currentStyle === 'value'
-                              ? 'bg-[#20372d] text-white'
-                              : 'bg-[#f0f4ee] text-[#55635a] hover:text-[#1b3026]'
-                          }`}
-                        >
-                          Value Breakdown
-                        </button>
-                      </div>
-
-                      <button
-                        onClick={() => handleCopy(displayCaption, `cap_${rec.id}`)}
-                        className="text-xs font-semibold text-[#285a49] hover:text-[#1b3026] flex items-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49] rounded px-2 py-1 bg-[#f0f4ee] border border-[#d8e0d5] self-start sm:self-auto"
-                      >
-                        {copiedId === `cap_${rec.id}` ? (
-                          <>
-                            <Check className="w-3.5 h-3.5 text-[#285a49]" />
-                            <span className="text-[#285a49]">Copied!</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5" />
-                            <span>Copy Caption</span>
-                          </>
+                        <h3 className="text-xl font-bold text-[#1b3026] tracking-tight">
+                          {rec.title}
+                        </h3>
+                        <p className="text-sm text-[#55635a] leading-relaxed max-w-3xl">
+                          {rec.rationale}
+                        </p>
+                        {Array.isArray(rec.evidence) && rec.evidence.length > 0 && (
+                          <ul className="max-w-3xl list-disc space-y-0.5 pl-4 text-xs text-[#748379]">
+                            {rec.evidence.map((line: string, eIdx: number) => (
+                              <li key={eIdx}>{line}</li>
+                            ))}
+                          </ul>
                         )}
-                      </button>
-                    </div>
-
-                    <div className="p-4 rounded-xl bg-[#f0f4ee] border border-[#e3e8e1] text-sm text-[#1b3026] leading-relaxed font-normal whitespace-pre-line">
-                      {displayCaption}
-                    </div>
-
-                    {/* Hashtags Section */}
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 border-t border-[#f0f4ee]">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs font-semibold text-[#748379] flex items-center gap-1">
-                          <Hash className="w-3 h-3 text-[#285a49]" />
-                          Hashtags:
-                        </span>
-                        {rec.suggested_hashtags?.map((tag: string, tIdx: number) => (
-                          <span
-                            key={tIdx}
-                            onClick={() => handleCopy(tag, `tag_${rec.id}_${tIdx}`)}
-                            title="Click to copy hashtag"
-                            className="text-xs font-mono font-medium px-2 py-0.5 rounded-md bg-[#f0f4ee] text-[#20372d] border border-[#d8e0d5] cursor-pointer hover:bg-white transition-colors"
-                          >
-                            {tag}
-                          </span>
-                        ))}
                       </div>
 
-                      {allTags && (
+                      <div className="flex flex-wrap items-center gap-2 md:shrink-0">
                         <button
-                          onClick={() => handleCopy(allTags, `tags_all_${rec.id}`)}
-                          className="text-[11px] font-semibold text-[#285a49] hover:text-[#1b3026] shrink-0"
+                          type="button"
+                          onClick={() => saveRecommendationDraft(rec)}
+                          disabled={savingDraftId === String(rec.id) || savedDraftTitles.has(recommendationKey(rec))}
+                          className="px-3.5 py-2 text-xs font-semibold text-[#20372d] bg-white border border-[#d8e0d5] hover:bg-[#f0f4ee] rounded-lg transition-colors shadow-sm flex items-center gap-1.5 disabled:cursor-default disabled:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49]"
                         >
-                          {copiedId === `tags_all_${rec.id}` ? 'All Tags Copied!' : 'Copy All Tags'}
+                          {savedDraftTitles.has(recommendationKey(rec)) ? (
+                            <><BookmarkCheck className="w-3.5 h-3.5" /><span>Saved</span></>
+                          ) : savingDraftId === String(rec.id) ? (
+                            <><RefreshCw className="w-3.5 h-3.5 animate-spin" /><span>Saving...</span></>
+                          ) : (
+                            <><BookmarkPlus className="w-3.5 h-3.5" /><span>Save Draft</span></>
+                          )}
                         </button>
-                      )}
+                        <button
+                          type="button"
+                          onClick={() => openScheduleEditor(rec)}
+                          className="px-3.5 py-2 text-xs font-semibold text-white bg-[#285a49] border border-[#285a49] hover:bg-[#20372d] rounded-lg transition-colors shadow-sm flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49]"
+                        >
+                          <Calendar className="w-3.5 h-3.5" />
+                          <span>Schedule Post</span>
+                        </button>
+                        <button
+                          onClick={() => setExpandedRec(isExpanded ? '' : rec.id)}
+                          aria-expanded={isExpanded}
+                          className="px-3.5 py-2 text-xs font-semibold text-[#20372d] bg-white border border-[#d8e0d5] hover:bg-[#f0f4ee] rounded-lg transition-colors flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49]"
+                        >
+                          <span>{isExpanded ? 'Hide details' : 'More details'}</span>
+                          <ChevronRight className={`w-3.5 h-3.5 transition-transform ${isExpanded ? 'rotate-90' : ''}`} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2 text-xs">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#f0f4ee] px-3 py-1.5 font-medium capitalize text-[#20372d]">
+                        {formatIcon(rec.recommended_format)}
+                        {rec.recommended_format || 'Post'}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#f0f4ee] px-3 py-1.5 font-medium text-[#20372d]">
+                        <Calendar className="h-3.5 w-3.5 text-[#285a49]" />
+                        {rec.recommended_day || 'Any day'}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#f0f4ee] px-3 py-1.5 font-medium text-[#20372d]">
+                        <Clock className="h-3.5 w-3.5 text-[#285a49]" />
+                        {rec.optimal_posting_time || 'Time not specified'}
+                      </span>
                     </div>
                   </div>
+
+                  {isExpanded && (
+                    <>
+                      {/* Caption & Hashtag Draft Box */}
+                      <div className="border-t border-[#e3e8e1] p-5 sm:p-6 space-y-4">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-semibold text-[#1b3026] uppercase tracking-wider flex items-center gap-1.5">
+                            <FileText className="w-4 h-4 text-[#285a49]" />
+                            Generated Caption Draft ({recsData?.language_preference || 'English'})
+                          </span>
+                          <button
+                            onClick={() => handleCopy(rec.caption_draft, `cap_${rec.id}`)}
+                            className="text-xs font-semibold text-[#285a49] hover:text-[#1b3026] flex items-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49] rounded px-1.5 py-0.5"
+                          >
+                            {copiedId === `cap_${rec.id}` ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-[#285a49]" />
+                                <span className="text-[#285a49]">Copied!</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>Copy Caption</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        <div className="p-4 rounded-xl bg-[#f0f4ee] border border-[#e3e8e1] text-sm text-[#1b3026] leading-relaxed font-normal">
+                          {rec.caption_draft}
+                        </div>
+
+                        {/* Hashtags */}
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <span className="text-xs font-medium text-[#748379]">Suggested Tags:</span>
+                          {rec.suggested_hashtags?.map((tag: string, tIdx: number) => (
+                            <span
+                              key={tIdx}
+                              className="text-xs font-mono font-medium px-2.5 py-0.5 rounded-md bg-[#f0f4ee] text-[#20372d] border border-[#d8e0d5]"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  )}
 
                   {/* Expanded Creation Blueprint (How to Create It) */}
                   {isExpanded && rec.creation_blueprint && (
-                    <div className="p-6 bg-[#20372d] text-white border-t border-[#1b3026] space-y-5 animate-in fade-in duration-200">
-                      <div className="flex items-center gap-2">
-                        <Lightbulb className="w-5 h-5 text-[#cbe2c5]" />
-                        <h4 className="text-base font-bold text-white tracking-tight">
+                    <div className="space-y-5 border-t-2 border-[#151515] bg-[#fffdf5] p-5 sm:p-6 animate-in fade-in duration-200">
+                      <div className="flex items-center gap-3">
+                        <span className="grid h-10 w-10 shrink-0 place-items-center border-2 border-[#151515] bg-[#c9ff4a] text-[#151515] shadow-[3px_3px_0_#151515]">
+                          <Lightbulb className="h-5 w-5" />
+                        </span>
+                        <h4 className="text-base font-extrabold tracking-tight text-[#151515]">
                           Production Blueprint: How to Create This Content
                         </h4>
                       </div>
 
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        <div className="p-4 rounded-xl bg-[#284639] border border-[#345c4b] space-y-1.5">
-                          <span className="text-xs font-bold text-[#cbe2c5] uppercase tracking-wider">
+                        <div className="space-y-2 border-2 border-[#151515] bg-[#79d7ff] p-4 shadow-[3px_3px_0_#151515]">
+                          <span className="inline-flex border-2 border-[#151515] bg-white px-2 py-1 text-xs font-extrabold uppercase tracking-wide text-[#151515]">
                             1. Hook (First 3s)
                           </span>
-                          <p className="text-xs text-slate-200 leading-relaxed">
+                          <p className="text-sm font-medium leading-relaxed text-[#151515]">
                             {rec.creation_blueprint.hook}
                           </p>
                         </div>
 
-                        <div className="p-4 rounded-xl bg-[#284639] border border-[#345c4b] space-y-1.5">
-                          <span className="text-xs font-bold text-[#cbe2c5] uppercase tracking-wider">
+                        <div className="space-y-2 border-2 border-[#151515] bg-[#f58ac7] p-4 shadow-[3px_3px_0_#151515]">
+                          <span className="inline-flex border-2 border-[#151515] bg-white px-2 py-1 text-xs font-extrabold uppercase tracking-wide text-[#151515]">
                             2. Value Delivery (15-25s)
                           </span>
-                          <p className="text-xs text-slate-200 leading-relaxed">
+                          <p className="text-sm font-medium leading-relaxed text-[#151515]">
                             {rec.creation_blueprint.body}
                           </p>
                         </div>
 
-                        <div className="p-4 rounded-xl bg-[#284639] border border-[#345c4b] space-y-1.5">
-                          <span className="text-xs font-bold text-[#cbe2c5] uppercase tracking-wider">
+                        <div className="space-y-2 border-2 border-[#151515] bg-[#8e75f9] p-4 shadow-[3px_3px_0_#151515]">
+                          <span className="inline-flex border-2 border-[#151515] bg-white px-2 py-1 text-xs font-extrabold uppercase tracking-wide text-[#151515]">
                             3. Call to Action (Final 5s)
                           </span>
-                          <p className="text-xs text-slate-200 leading-relaxed">
+                          <p className="text-sm font-medium leading-relaxed text-[#151515]">
                             {rec.creation_blueprint.call_to_action}
                           </p>
                         </div>
                       </div>
 
                       {rec.creation_blueprint.production_tips && (
-                        <div className="space-y-2 pt-2">
-                          <span className="text-xs font-bold text-[#cbe2c5] uppercase tracking-wider">
-                            Technical Production Rules
+                        <div className="space-y-3 border-2 border-[#151515] bg-white p-4 shadow-[3px_3px_0_#151515]">
+                          <span className="inline-flex border-2 border-[#151515] bg-[#c9ff4a] px-2 py-1 text-xs font-extrabold uppercase tracking-wide text-[#151515]">
+                            Production Notes
                           </span>
-                          <ul className="space-y-1.5 text-xs text-slate-200">
+                          <ul className="grid grid-cols-1 gap-2 text-sm font-medium text-[#1b3026] sm:grid-cols-2">
                             {rec.creation_blueprint.production_tips.map((tip: string, tipIdx: number) => (
-                              <li key={tipIdx} className="flex items-center gap-2">
-                                <span className="text-[#cbe2c5] font-bold">•</span>
+                              <li key={tipIdx} className="flex items-start gap-2">
+                                <Circle className="mt-1 h-2 w-2 shrink-0 fill-current text-[#285a49]" />
                                 <span>{tip}</span>
                               </li>
                             ))}
@@ -746,6 +695,92 @@ export default function RecommendationsPage() {
               );
             })}
           </div>
+
+          {scheduleRec && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1b3026]/40 p-4 backdrop-blur-sm">
+              <div className="w-full max-w-xl rounded-2xl border border-[#e3e8e1] bg-white shadow-2xl">
+                <div className="flex items-center justify-between border-b border-[#e3e8e1] px-5 py-4">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wider text-[#748379]">Schedule recommendation</p>
+                    <h2 className="mt-1 text-lg font-bold text-[#1b3026]">Review before adding</h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setScheduleRec(null)}
+                    className="rounded-lg p-2 text-[#748379] hover:bg-[#f0f4ee] hover:text-[#1b3026]"
+                    aria-label="Close schedule editor"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <form onSubmit={submitSchedule} className="space-y-4 p-5">
+                  <label className="block">
+                    <span className="mb-1.5 block text-xs font-semibold text-[#1b3026]">Post caption</span>
+                    <textarea
+                      value={scheduleCaption}
+                      onChange={(event) => setScheduleCaption(event.target.value)}
+                      rows={5}
+                      className="w-full rounded-lg border border-[#d8e0d5] px-3 py-2 text-sm leading-relaxed text-[#1b3026] outline-none focus:border-[#285a49] focus:ring-2 focus:ring-[#285a49]/20"
+                    />
+                  </label>
+
+                  <label className="block">
+                    <span className="mb-1.5 block text-xs font-semibold text-[#1b3026]">Hashtags</span>
+                    <input
+                      value={scheduleHashtags}
+                      onChange={(event) => setScheduleHashtags(event.target.value)}
+                      placeholder="#yourtopic #creator"
+                      className="w-full rounded-lg border border-[#d8e0d5] px-3 py-2 text-sm text-[#1b3026] outline-none focus:border-[#285a49] focus:ring-2 focus:ring-[#285a49]/20"
+                    />
+                  </label>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <label className="block">
+                      <span className="mb-1.5 block text-xs font-semibold text-[#1b3026]">Date and time</span>
+                      <input
+                        type="datetime-local"
+                        value={scheduleDateTime}
+                        onChange={(event) => setScheduleDateTime(event.target.value)}
+                        className="w-full rounded-lg border border-[#d8e0d5] px-3 py-2 text-sm text-[#1b3026] outline-none focus:border-[#285a49] focus:ring-2 focus:ring-[#285a49]/20"
+                      />
+                    </label>
+                    <div className="rounded-lg border border-[#e3e8e1] bg-[#f8faf7] px-3 py-2">
+                      <span className="block text-xs text-[#748379]">Format</span>
+                      <span className="mt-1 block text-sm font-semibold capitalize text-[#1b3026]">
+                        {scheduleRec.recommended_format}
+                      </span>
+                    </div>
+                  </div>
+
+                  {scheduleError && (
+                    <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{scheduleError}</p>
+                  )}
+                  {scheduleSuccess && (
+                    <p className="rounded-lg border border-[#cbe2c5] bg-[#eef6eb] px-3 py-2 text-xs font-semibold text-[#285a49]">{scheduleSuccess}</p>
+                  )}
+
+                  <div className="flex justify-end gap-2 border-t border-[#e3e8e1] pt-4">
+                    <button
+                      type="button"
+                      onClick={() => setScheduleRec(null)}
+                      className="rounded-lg border border-[#d8e0d5] px-4 py-2 text-xs font-semibold text-[#55635a] hover:bg-[#f0f4ee]"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={scheduleSubmitting}
+                      className="flex items-center gap-1.5 rounded-lg border border-[#20372d] bg-[#20372d] px-4 py-2 text-xs font-semibold text-white hover:bg-[#285a49] disabled:opacity-60"
+                    >
+                      <Calendar className="h-3.5 w-3.5" />
+                      {scheduleSubmitting ? 'Adding...' : 'Add to Calendar'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
         </>
       )}
     </div>
