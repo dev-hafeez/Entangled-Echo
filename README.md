@@ -77,7 +77,6 @@ The API writes JSON logs to `logs/api.log` (rotated at 20 MB) as well as to the 
 
 Services will be accessible at:
 * **Web Application**: [http://localhost:3000](http://localhost:3000)
-* **Admin Control Panel**: [http://localhost:3000/admin](http://localhost:3000/admin) (password: `ADMIN_PASSWORD`; admin is disabled when it is unset)
 * **API Backend**: [http://localhost:4000](http://localhost:4000)
 * **ML Optimizer**: [http://localhost:8001](http://localhost:8001)
 
