@@ -1,256 +1,266 @@
+"""Engagement models.
+
+What is predicted: how a post performs RELATIVE TO THE CREATOR'S USUAL, as
+log(post engagement rate) - log(creator's typical engagement rate). Absolute
+engagement is mostly explained by who the creator is (a creator's median of
+other posts ranks posts at Spearman ~0.80, while an absolute model scored
+~0.57), so the model learns the part that depends on the post itself and the
+final prediction is: typical rate x predicted multiplier.
+
+Global model: LightGBM (Huber loss), evaluated with GroupKFold by creator so
+no creator appears in both train and validation.
+Personal model: a per-creator Ridge correction, used only when it beats the
+global model on that creator's own most recent posts.
+"""
+
 import os
-import time
+from datetime import datetime, timezone
+
 import joblib
+import lightgbm as lgb
 import numpy as np
 import pandas as pd
-from datetime import datetime
+import sklearn
 from scipy.stats import spearmanr
-from sklearn.metrics import mean_absolute_error, r2_score
-from sklearn.model_selection import GroupKFold
 from sklearn.linear_model import Ridge
-import lightgbm as lgb
+from sklearn.model_selection import GroupKFold
 
-from db import fetch_training_data, upload_model_artifact, get_supabase
+from db import fetch_training_data
 from features import FeatureExtractor
+from registry import ARTIFACTS_DIR, register_model
 
-ARTIFACTS_DIR = os.path.join(os.path.dirname(__file__), "artifacts")
-os.makedirs(ARTIFACTS_DIR, exist_ok=True)
+TARGET = "relative_log_engagement"
+MIN_POSTS_PER_CREATOR = 5  # a creator baseline needs a few other posts
+MIN_ROWS_FOR_LGBM = 500
+MIN_POSTS_FOR_PERSONAL = 30
+PERSONAL_HOLDOUT = 0.2
+ER_FLOOR = 1e-6
+FOLLOWER_TIERS = [(10_000, "under 10K"), (100_000, "10K-100K"), (1_000_000, "100K-1M"), (float("inf"), "over 1M")]
+
+LGBM_PARAMS = dict(
+    objective="huber", alpha=1.0, n_estimators=300, learning_rate=0.03, num_leaves=31,
+    min_child_samples=40, subsample=0.8, subsample_freq=1, colsample_bytree=0.8,
+    reg_lambda=1.0, verbose=-1, random_state=42,
+)
+
+
+def follower_tier(followers) -> str:
+    f = followers or 0
+    return next(name for limit, name in FOLLOWER_TIERS if f <= limit)
+
+
+def log_er(values) -> np.ndarray:
+    return np.log(np.clip(np.asarray(values, dtype=float), ER_FLOOR, None))
+
+
+def creator_baseline(log_ers) -> float:
+    """A creator's typical engagement: median log engagement rate of their posts."""
+    return float(np.median(log_ers))
+
+
+def _leave_one_out_baselines(df: pd.DataFrame) -> np.ndarray:
+    """Each post's baseline from the creator's OTHER posts, so the label never leaks."""
+    out = np.empty(len(df))
+    for _, idx in df.groupby("account_id").indices.items():
+        values = df["log_er"].to_numpy()[idx]
+        for j, row in enumerate(idx):
+            out[row] = np.median(np.delete(values, j))
+    return out
+
+
+def _within_creator_spearman(y, pred, groups, min_posts=5) -> float:
+    scores = []
+    for g in np.unique(groups):
+        m = groups == g
+        if m.sum() >= min_posts and np.std(y[m]) > 0 and np.std(pred[m]) > 0:
+            scores.append(spearmanr(y[m], pred[m])[0])
+    return float(np.nanmean(scores)) if scores else 0.0
+
+
+def _make_model(n_rows: int):
+    return lgb.LGBMRegressor(**LGBM_PARAMS) if n_rows >= MIN_ROWS_FOR_LGBM else Ridge(alpha=10.0)
+
+
+def _versions() -> dict:
+    return {"sklearn": sklearn.__version__, "lightgbm": lgb.__version__, "numpy": np.__version__}
+
 
 class ModelTrainer:
-    def __init__(self):
-        pass
-
     def train_global_model(self) -> dict:
-        """
-        Trains the Global Model across all accounts using real data only.
-        Uses LightGBM (or Ridge if rows < 500). Evaluates with GroupKFold by account.
-        """
         df = fetch_training_data()
-        if df.empty or len(df) < 4:
+        if df.empty:
+            raise ValueError("No training data found in local storage (storage/posts, storage/profiles).")
+        df = df[df.groupby("account_id")["account_id"].transform("size") >= MIN_POSTS_PER_CREATOR]
+        df = df.reset_index(drop=True)
+        if len(df) < 50 or df["account_id"].nunique() < 5:
             raise ValueError(
-                f"Insufficient real training data: found {len(df)} usable rows. "
-                "Minimum 4 real posts with likes, comments, and followers required to train."
+                f"Insufficient training data: {len(df)} posts from {df['account_id'].nunique()} creators "
+                f"with at least {MIN_POSTS_PER_CREATOR} posts each (need 50 posts from 5+ creators)."
             )
 
-        X_accounts = df["account_id"].values
-        y = df["target_engagement_rate"].values
+        df["log_er"] = log_er(df["target_engagement_rate"])
+        df["baseline"] = _leave_one_out_baselines(df)
+        y = (df["log_er"] - df["baseline"]).to_numpy()
+        groups = df["account_id"].to_numpy()
 
-        extractor = FeatureExtractor(n_pca_components=min(8, len(df)))
-        extractor.fit(df)
-        X = extractor.transform_df(df)
-        feature_names = extractor.get_feature_names()
+        extractor = FeatureExtractor(n_pca_components=8)
+        extractor.fit(df)  # unsupervised (caption PCA); no label information
+        X = np.hstack([extractor.transform_df(df), df[["baseline"]].to_numpy()])
+        feature_names = extractor.get_feature_names() + ["creator_baseline"]
 
-        # Group K-Fold by account
-        unique_accounts = np.unique(X_accounts)
-        n_splits = min(5, len(unique_accounts))
-        
-        y_preds_cv = np.zeros(len(y))
-        
-        if n_splits > 1:
-            gkf = GroupKFold(n_splits=n_splits)
-            for train_idx, val_idx in gkf.split(X, y, groups=X_accounts):
-                X_train, y_train = X[train_idx], y[train_idx]
-                X_val = X[val_idx]
+        n_splits = min(5, len(np.unique(groups)))
+        oof = np.zeros(len(y))
+        for train_idx, val_idx in GroupKFold(n_splits=n_splits).split(X, y, groups):
+            fold = _make_model(len(train_idx))
+            fold.fit(X[train_idx], y[train_idx])
+            oof[val_idx] = fold.predict(X[val_idx])
 
-                if len(df) >= 500:
-                    fold_model = lgb.LGBMRegressor(
-                        n_estimators=100, learning_rate=0.05, verbose=-1, random_state=42
-                    )
-                else:
-                    fold_model = Ridge(alpha=1.0)
+        absolute = df["baseline"].to_numpy() + oof
+        metrics = {
+            # Relative target: error vs the naive "every post is typical" prediction.
+            "mae": float(np.mean(np.abs(y - oof))),
+            "baseline_mae": float(np.mean(np.abs(y))),
+            "within_creator_spearman": _within_creator_spearman(y, oof, groups),
+            # Absolute engagement ranking across all posts.
+            "spearman": float(spearmanr(df["log_er"], absolute)[0]),
+            "baseline_spearman": float(spearmanr(df["log_er"], df["baseline"])[0]),
+            "r2": float(1 - np.sum((y - oof) ** 2) / np.sum((y - y.mean()) ** 2)),
+            "creators": int(len(np.unique(groups))),
+            "cv": f"GroupKFold({n_splits}) by creator",
+        }
 
-                fold_model.fit(X_train, y_train)
-                y_preds_cv[val_idx] = fold_model.predict(X_val)
-        else:
-            # Fallback for single account in database
-            ridge = Ridge(alpha=1.0)
-            ridge.fit(X, y)
-            y_preds_cv = ridge.predict(X)
+        final_model = _make_model(len(df))
+        final_model.fit(X, y)
+        algorithm = "lightgbm_huber" if isinstance(final_model, lgb.LGBMRegressor) else "ridge"
+        raw_importance = (
+            final_model.feature_importances_ if algorithm != "ridge" else np.abs(final_model.coef_)
+        )
+        importances = dict(zip(feature_names, [float(v) for v in raw_importance]))
 
-        # Metrics
-        mae = float(mean_absolute_error(y, y_preds_cv))
-        r2 = float(r2_score(y, y_preds_cv)) if len(y) > 1 else 0.0
-        sp_corr, _ = spearmanr(y, y_preds_cv)
-        spearman = float(sp_corr) if not np.isnan(sp_corr) else 0.0
+        # Cold-start baselines for creators with no history, by follower tier.
+        df["tier"] = df["followers_count"].map(follower_tier)
+        per_creator = df.groupby("account_id").agg(tier=("tier", "first"), base=("log_er", "median"))
+        tier_baselines = per_creator.groupby("tier")["base"].median().to_dict()
+        global_baseline = float(per_creator["base"].median())
 
-        # Fit final model on full dataset
-        algorithm = "lightgbm" if len(df) >= 500 else "ridge"
-        if algorithm == "lightgbm":
-            final_model = lgb.LGBMRegressor(
-                n_estimators=100, learning_rate=0.05, verbose=-1, random_state=42
-            )
-            final_model.fit(X, y)
-            importances = dict(zip(feature_names, [float(x) for x in final_model.feature_importances_]))
-        else:
-            final_model = Ridge(alpha=1.0)
-            final_model.fit(X, y)
-            importances = dict(zip(feature_names, [float(abs(x)) for x in final_model.coef_]))
-
-        version = f"v_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}"
+        version = f"v_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
         bundle = {
+            "target": TARGET,
             "model": final_model,
             "extractor": extractor,
             "feature_names": feature_names,
             "algorithm": algorithm,
             "version": version,
-            "metrics": {"mae": mae, "r2": r2, "spearman": spearman},
-            "training_rows_count": len(df),
+            "metrics": metrics,
+            "tier_baselines": tier_baselines,
+            "global_baseline": global_baseline,
+            "training_rows_count": int(len(df)),
+            "library_versions": _versions(),
         }
-
-        local_file = os.path.join(ARTIFACTS_DIR, f"global_{version}.joblib")
-        joblib.dump(bundle, local_file)
-
-        # Upload to Supabase Storage
-        storage_path = f"global/{version}/model.joblib"
-        upload_model_artifact(local_file, storage_path)
-
-        # Persist to `models` table
-        supabase = get_supabase()
-        db_res = supabase.table("models").insert({
+        artifact = f"global_{version}.joblib"
+        joblib.dump(bundle, os.path.join(ARTIFACTS_DIR, artifact))
+        row = register_model({
             "model_type": "global",
-            "account_id": None,
+            "account_handle": None,
             "version": version,
             "algorithm": algorithm,
-            "metrics": {"mae": mae, "r2": r2, "spearman": spearman},
+            "metrics": metrics,
             "feature_importances": importances,
-            "artifact_path": storage_path,
-            "training_rows_count": len(df),
-            "trained_at": datetime.utcnow().isoformat()
-        }).execute()
-
-        created_model = db_res.data[0] if db_res.data else {}
+            "artifact_path": artifact,
+            "training_rows_count": int(len(df)),
+        })
 
         return {
             "success": True,
-            "model": created_model,
+            "model": row,
             "version": version,
             "algorithm": algorithm,
-            "rows_used": len(df),
-            "metrics": {"mae": mae, "r2": r2, "spearman": spearman},
-            "top_features": sorted(importances.items(), key=lambda x: x[1], reverse=True)[:5]
+            "rows_used": int(len(df)),
+            "metrics": metrics,
+            "top_features": sorted(importances.items(), key=lambda x: x[1], reverse=True)[:5],
         }
 
     def train_personal_model(self, handle: str) -> dict:
-        """
-        Trains a Personal Model for a single account using stacking and shrinkage toward Global model.
-        """
-        clean_handle = handle.lower().replace("@", "")
+        from predictor import load_global_bundle  # local import: predictor imports trainer lazily
+
+        clean_handle = handle.lower().replace("@", "").strip()
         df = fetch_training_data(clean_handle)
-
-        if df.empty or len(df) < 4:
+        if len(df) < MIN_POSTS_FOR_PERSONAL:
             raise ValueError(
-                f"Insufficient real training data for @{clean_handle}: found {len(df)} usable rows. "
-                "Minimum 4 real posts with likes and comments required to train a personal model."
+                f"@{clean_handle} has {len(df)} usable posts; a personal model needs at least "
+                f"{MIN_POSTS_FOR_PERSONAL}. Predictions use the global model until then."
             )
+        g_info, g_bundle = load_global_bundle(train_if_missing=True)
+        if g_bundle.get("target") != TARGET:
+            raise RuntimeError("The latest global model predates the relative-engagement design; retrain it first.")
+        extractor, global_model = g_bundle["extractor"], g_bundle["model"]
 
-        account_id = df["account_id"].iloc[0]
-
-        # Fetch latest global model for stacking
-        supabase = get_supabase()
-        g_model_res = (
-            supabase.table("models")
-            .select("*")
-            .eq("model_type", "global")
-            .order("trained_at", desc=True)
-            .limit(1)
-            .execute()
-        )
-        if not g_model_res.data:
-            # Train global model first if none exists
-            self.train_global_model()
-            g_model_res = (
-                supabase.table("models")
-                .select("*")
-                .eq("model_type", "global")
-                .order("trained_at", desc=True)
-                .limit(1)
-                .execute()
-            )
-
-        g_model_info = g_model_res.data[0]
-        # Load global model artifact
-        g_local_path = os.path.join(ARTIFACTS_DIR, f"global_{g_model_info['version']}.joblib")
-        if not os.path.exists(g_local_path):
-            from db import download_model_artifact
-            download_model_artifact(g_model_info["artifact_path"], g_local_path)
-        g_bundle = joblib.load(g_local_path)
-        global_model = g_bundle["model"]
-        global_extractor = g_bundle["extractor"]
-
-        # Time-ordered sort
-        df["dt"] = pd.to_datetime(df["posted_at"], errors="coerce")
-        df = df.sort_values(by="dt")
-
-        y = df["target_engagement_rate"].values
-
-        # Base features from global extractor
-        X_base = global_extractor.transform_df(df)
-        # Stack global predictions as a feature
-        global_preds = global_model.predict(X_base).reshape(-1, 1)
-        X_stacked = np.hstack([X_base, global_preds])
-
-        # Time-ordered split (80% train, 20% test)
+        df["dt"] = pd.to_datetime(df["posted_at"], errors="coerce", utc=True)
+        df = df.sort_values("dt").reset_index(drop=True)
+        log_ers = log_er(df["target_engagement_rate"])
         n = len(df)
-        split_idx = max(int(n * 0.8), 2)
-        X_train, y_train = X_stacked[:split_idx], y[:split_idx]
-        X_val, y_val = X_stacked[split_idx:], y[split_idx:]
+        cut = int(n * (1 - PERSONAL_HOLDOUT))
 
-        personal_reg = Ridge(alpha=1.0)
-        personal_reg.fit(X_train, y_train)
+        # Holdout check on the newest posts, with a baseline from older posts only.
+        base_train = creator_baseline(log_ers[:cut])
+        X_post = extractor.transform_df(df)
+        g_pred = global_model.predict(np.hstack([X_post, np.full((n, 1), base_train)]))
+        Z = np.hstack([X_post[:, :16], g_pred.reshape(-1, 1)])
+        y_rel = log_ers - base_train
+        holdout_model = Ridge(alpha=10.0).fit(Z[:cut], y_rel[:cut])
+        p_val, g_val, y_val = holdout_model.predict(Z[cut:]), g_pred[cut:], y_rel[cut:]
+        personal_mae = float(np.mean(np.abs(y_val - p_val)))
+        global_mae = float(np.mean(np.abs(y_val - g_val)))
+        # Use the personal model only if it clearly beats the global model on this creator.
+        blend_weight = 1.0 if personal_mae < 0.98 * global_mae else 0.0
 
-        if len(X_val) > 0:
-            val_preds = personal_reg.predict(X_val)
-            mae = float(mean_absolute_error(y_val, val_preds))
-            r2 = float(r2_score(y_val, val_preds)) if len(y_val) > 1 else 0.0
-            sp_corr, _ = spearmanr(y_val, val_preds)
-            spearman = float(sp_corr) if not np.isnan(sp_corr) else 0.0
-        else:
-            mae, r2, spearman = 0.0, 0.0, 0.0
+        # Final personal model on all posts, relative to the full-history baseline.
+        base_all = creator_baseline(log_ers)
+        g_all = global_model.predict(np.hstack([X_post, np.full((n, 1), base_all)]))
+        Z_all = np.hstack([X_post[:, :16], g_all.reshape(-1, 1)])
+        personal_reg = Ridge(alpha=10.0).fit(Z_all, log_ers - base_all)
 
-        # Fit on full data
-        personal_reg.fit(X_stacked, y)
+        metrics = {
+            "mae": personal_mae,
+            "global_mae_same_holdout": global_mae,
+            "naive_mae_same_holdout": float(np.mean(np.abs(y_val))),
+            "spearman": float(spearmanr(y_val, p_val)[0]) if len(y_val) > 2 else 0.0,
+            "holdout_posts": int(n - cut),
+            "blend_weight": blend_weight,
+            "used": bool(blend_weight > 0),
+        }
 
-        # Blend weight: below 30 usable posts, shrink toward global prediction
-        blend_weight = min(1.0, max(0.0, (n - 10) / 20.0))
-
-        version = f"v_personal_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}"
+        version = f"v_personal_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
         bundle = {
+            "target": TARGET,
             "personal_model": personal_reg,
-            "global_model": global_model,
-            "global_extractor": global_extractor,
+            "global_version": g_info["version"],
             "blend_weight": blend_weight,
             "version": version,
             "sample_count": n,
-            "algorithm": "stacked_ridge",
-            "metrics": {"mae": mae, "r2": r2, "spearman": spearman},
+            "algorithm": "ridge_residual",
+            "metrics": metrics,
+            "library_versions": _versions(),
         }
-
-        local_file = os.path.join(ARTIFACTS_DIR, f"personal_{clean_handle}_{version}.joblib")
-        joblib.dump(bundle, local_file)
-
-        storage_path = f"personal/{clean_handle}/{version}/model.joblib"
-        upload_model_artifact(local_file, storage_path)
-
-        db_res = supabase.table("models").insert({
+        artifact = f"personal_{clean_handle}_{version}.joblib"
+        joblib.dump(bundle, os.path.join(ARTIFACTS_DIR, artifact))
+        row = register_model({
             "model_type": "personal",
-            "account_id": account_id,
+            "account_handle": clean_handle,
             "version": version,
-            "algorithm": "stacked_ridge",
-            "metrics": {"mae": mae, "r2": r2, "spearman": spearman, "blend_weight": blend_weight},
+            "algorithm": "ridge_residual",
+            "metrics": metrics,
             "feature_importances": {"global_prediction_weight": blend_weight},
-            "artifact_path": storage_path,
+            "artifact_path": artifact,
             "training_rows_count": n,
-            "trained_at": datetime.utcnow().isoformat()
-        }).execute()
-
-        created_model = db_res.data[0] if db_res.data else {}
+        })
 
         return {
             "success": True,
-            "model": created_model,
+            "model": row,
             "version": version,
             "handle": clean_handle,
             "rows_used": n,
             "blend_weight": blend_weight,
-            "metrics": {"mae": mae, "r2": r2, "spearman": spearman}
+            "metrics": metrics,
         }

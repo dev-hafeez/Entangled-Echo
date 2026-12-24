@@ -31,6 +31,37 @@ def get_shared_embedding_model():
             _SHARED_TRANSFORMER = None
     return _SHARED_TRANSFORMER
 
+_EMBED_CACHE_PATH = os.path.join(os.path.dirname(__file__), "artifacts", "caption_embeddings.joblib")
+_embed_cache = None
+
+
+def encode_captions(captions: list) -> np.ndarray:
+    """MiniLM embeddings with a persistent per-caption cache (encoding 15K captions
+    on CPU takes ~10 minutes; training re-encodes the same captions every run)."""
+    global _embed_cache
+    import hashlib
+    import joblib
+
+    model = get_shared_embedding_model()
+    if model is None:
+        raise RuntimeError("sentence-transformers model is unavailable")
+    if _embed_cache is None:
+        try:
+            _embed_cache = joblib.load(_EMBED_CACHE_PATH)
+        except Exception:
+            _embed_cache = {}
+    keys = [hashlib.sha1(c.encode("utf-8")).hexdigest() for c in captions]
+    missing = sorted({k: c for k, c in zip(keys, captions) if k not in _embed_cache}.items())
+    if missing:
+        vectors = model.encode([c for _, c in missing], batch_size=64, show_progress_bar=False)
+        for (k, _), v in zip(missing, vectors):
+            _embed_cache[k] = np.asarray(v, dtype=np.float32)
+        if len(missing) > 20:  # single predictions are not worth a disk write
+            os.makedirs(os.path.dirname(_EMBED_CACHE_PATH), exist_ok=True)
+            joblib.dump(_embed_cache, _EMBED_CACHE_PATH)
+    return np.vstack([_embed_cache[k] for k in keys]) if keys else np.zeros((0, 384))
+
+
 CTA_KEYWORDS = [
   "comment", "link in bio", "tap", "share", "tag a friend", "tag someone", 
   "check out", "tell us", "click link", "save this", "double tap", "read more"
@@ -70,6 +101,28 @@ class FeatureExtractor:
         self.tfidf = TfidfVectorizer(max_features=64, stop_words="english")
         self.pca = PCA(n_components=n_pca_components)
         self.is_fitted = False
+        self.embedding_kind = None  # "minilm" or "tfidf", fixed at fit time
+    def _fitted_embedding_kind(self) -> str:
+        # Transforms must use the same encoder the PCA was fitted on, whatever is
+        # installed now. Older pickles lack the attribute: infer it from the PCA width.
+        kind = getattr(self, "embedding_kind", None)
+        if kind:
+            return kind
+        n_in = getattr(self.pca, "n_features_in_", None)
+        if n_in is not None:
+            return "minilm" if n_in == 384 else "tfidf"  # all-MiniLM-L6-v2 is 384-d
+        return "minilm" if get_shared_embedding_model() is not None else "tfidf"
+
+    def _embed(self, captions: list) -> np.ndarray:
+        if self._fitted_embedding_kind() == "minilm":
+            if get_shared_embedding_model() is not None:
+                return encode_captions(captions)
+            # Fitted on MiniLM but it is unavailable now: zeros keep the model usable.
+            print("WARNING: sentence-transformers unavailable; caption features are zeroed and predictions degrade.")
+            return np.zeros((len(captions), getattr(self.pca, "n_features_in_", 384)))
+        if hasattr(self.tfidf, "vocabulary_"):
+            return self.tfidf.transform(captions).toarray()
+        return np.zeros((len(captions), getattr(self.pca, "n_features_in_", 64)))
 
     def fit(self, df: pd.DataFrame):
         captions = df["caption"].fillna("").tolist()
@@ -78,9 +131,11 @@ class FeatureExtractor:
 
         model = get_shared_embedding_model()
         if model is not None:
-            embeddings = model.encode(captions, batch_size=32, show_progress_bar=False)
+            embeddings = encode_captions(captions)
+            self.embedding_kind = "minilm"
         else:
             embeddings = self.tfidf.fit_transform(captions).toarray()
+            self.embedding_kind = "tfidf"
 
         n_samples = embeddings.shape[0]
         n_features = embeddings.shape[1]
@@ -153,14 +208,7 @@ class FeatureExtractor:
         base = self._extract_base_features(post, account_followers)
         caption = post.get("caption") or ""
 
-        model = get_shared_embedding_model()
-        if model is not None:
-            emb = model.encode([caption], show_progress_bar=False)
-        else:
-            if hasattr(self.tfidf, "vocabulary_"):
-                emb = self.tfidf.transform([caption]).toarray()
-            else:
-                emb = np.zeros((1, 64))
+        emb = self._embed([caption])
 
         if self.is_fitted and hasattr(self.pca, "components_"):
             pca_emb = self.pca.transform(emb)[0]
@@ -172,6 +220,12 @@ class FeatureExtractor:
         return np.concatenate([base, pca_emb])
 
     def transform_df(self, df: pd.DataFrame) -> np.ndarray:
+        """Feature matrix with rows in the SAME order as `df`.
+
+        Rows are sorted internally (per account, by time) to compute days_since_prev;
+        returning them in sorted order would misalign X with labels taken from `df`.
+        """
+        df = df.reset_index(drop=True)
         df_sorted = df.copy()
         df_sorted["dt"] = pd.to_datetime(df_sorted["posted_at"], errors="coerce")
         df_sorted = df_sorted.sort_values(by=["account_id", "dt"])
@@ -181,11 +235,7 @@ class FeatureExtractor:
         ).fillna(1.0)
 
         captions = df_sorted["caption"].fillna("").tolist()
-        model = get_shared_embedding_model()
-        if model is not None:
-            raw_embs = model.encode(captions, batch_size=32, show_progress_bar=False)
-        else:
-            raw_embs = self.tfidf.transform(captions).toarray()
+        raw_embs = self._embed(captions)
 
         if self.is_fitted and hasattr(self.pca, "components_"):
             pca_embs = self.pca.transform(raw_embs)
@@ -201,7 +251,11 @@ class FeatureExtractor:
             base_list.append(base)
 
         base_matrix = np.array(base_list)
-        return np.hstack([base_matrix, pca_embs])
+        sorted_matrix = np.hstack([base_matrix, pca_embs])
+        # Map back to the caller's row order (df_sorted.index holds original positions).
+        out = np.empty_like(sorted_matrix)
+        out[df_sorted.index.to_numpy()] = sorted_matrix
+        return out
 
     def get_feature_names(self) -> list:
         base = [

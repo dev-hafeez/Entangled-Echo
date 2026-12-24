@@ -3,7 +3,7 @@ from pydantic import BaseModel
 from typing import Optional, Dict, Any
 from trainer import ModelTrainer
 from predictor import Predictor
-from db import get_supabase
+from registry import list_models
 from config import ML_PORT, ML_HOST
 import uvicorn
 
@@ -24,9 +24,7 @@ def health():
 
 @app.get("/models")
 def get_models():
-    supabase = get_supabase()
-    res = supabase.table("models").select("*").order("trained_at", desc=True).execute()
-    return {"models": res.data or []}
+    return {"models": list_models()}
 
 @app.post("/train/global")
 def train_global():

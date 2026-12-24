@@ -2,7 +2,8 @@
 
 import { useState, useEffect } from 'react';
 import { useParams } from 'next/navigation';
-import { api } from '@/lib/api';
+import { api, getMediaAvatarUrl } from '@/lib/api';
+import { ArrowLeft, BadgeCheck, Link2 } from 'lucide-react';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
 
@@ -56,7 +57,7 @@ export default function AccountDetailPage() {
       <div className="p-8 text-center text-red-600">
         <p className="font-semibold">{error || 'Account not found'}</p>
         <a href="/admin" className="text-sm text-blue-600 underline mt-4 inline-block">
-          ← Back to Admin
+          <span className="inline-flex items-center gap-1"><ArrowLeft className="h-3.5 w-3.5" />Back to Admin</span>
         </a>
       </div>
     );
@@ -66,7 +67,7 @@ export default function AccountDetailPage() {
     <div className="space-y-8">
       <div>
         <a href="/admin" className="text-sm font-medium text-slate-500 hover:text-black mb-3 inline-block">
-          ← Back to Admin Dashboard
+          <span className="inline-flex items-center gap-1"><ArrowLeft className="h-3.5 w-3.5" />Back to Admin Dashboard</span>
         </a>
         <div className="flex items-center justify-between">
           <h1 className="text-2xl font-bold text-slate-900">@{account.handle}</h1>
@@ -81,7 +82,7 @@ export default function AccountDetailPage() {
         <div className="flex items-start space-x-4 col-span-1 md:col-span-2">
           {account.avatar_url && (
             <img
-              src={account.avatar_url}
+              src={getMediaAvatarUrl(account.handle) || account.avatar_url}
               alt={account.handle}
               className="w-16 h-16 rounded-full object-cover border"
             />
@@ -89,7 +90,7 @@ export default function AccountDetailPage() {
           <div className="space-y-1">
             <h2 className="text-lg font-bold text-slate-800 flex items-center">
               {account.full_name || `@${account.handle}`}
-              {account.is_verified && <span className="ml-1 text-blue-500">✓</span>}
+              {account.is_verified && <BadgeCheck className="ml-1 h-4 w-4 text-blue-500" aria-label="Verified" />}
             </h2>
             <p className="text-sm text-slate-600 whitespace-pre-line">{account.bio || 'No bio provided'}</p>
             {account.external_link && (
@@ -99,7 +100,7 @@ export default function AccountDetailPage() {
                 rel="noreferrer"
                 className="text-xs text-blue-600 hover:underline block"
               >
-                🔗 {account.external_link}
+                <span className="inline-flex items-center gap-1"><Link2 className="h-3 w-3" />{account.external_link}</span>
               </a>
             )}
             <div className="flex gap-2 pt-2 text-xs text-slate-500">

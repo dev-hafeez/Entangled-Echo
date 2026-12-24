@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
+import { ArrowRight, Check, ChevronLeft, ChevronRight, CircleCheck } from 'lucide-react';
 
 export default function AdminPage() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
@@ -67,10 +68,6 @@ export default function AdminPage() {
   // Check auth
   useEffect(() => {
     const checkAuth = async () => {
-      if (typeof document !== 'undefined' && document.cookie.includes('admin_auth=true')) {
-        setIsAuthenticated(true);
-        return;
-      }
       try {
         const res = await fetch('/api/auth/login');
         const data = await res.json();
@@ -381,7 +378,7 @@ export default function AdminPage() {
     <div className="space-y-10">
       {actionNotice && (
         <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm px-4 py-3 rounded-md flex items-center justify-between shadow-sm animate-in fade-in">
-          <span>✓ {actionNotice}</span>
+          <span className="inline-flex items-center gap-2"><CircleCheck className="h-4 w-4" />{actionNotice}</span>
           <button
             onClick={() => setActionNotice(null)}
             className="text-emerald-600 hover:text-emerald-900 font-bold ml-4"
@@ -610,6 +607,11 @@ export default function AdminPage() {
                     </td>
                     <td className="p-3 font-mono text-xs">
                       {j.progress_found} / {j.progress_detailed} / {j.progress_failed}
+                      {j.status === 'running' && j.progress_stage && (
+                        <div className="mt-1 font-sans text-[11px] text-slate-500">
+                          {j.progress_stage}
+                        </div>
+                      )}
                     </td>
                     <td className="p-3 text-xs text-slate-500 max-w-xs truncate">
                       {j.failure_reason ? `[${j.failure_reason}] ` : ''}
@@ -664,7 +666,7 @@ export default function AdminPage() {
               disabled={jobPage <= 1}
               className="px-3 py-1 bg-slate-100 hover:bg-slate-200 border rounded disabled:opacity-40 font-medium transition-colors"
             >
-              ← Previous
+              <span className="inline-flex items-center gap-1"><ChevronLeft className="h-3.5 w-3.5" />Previous</span>
             </button>
             <span className="font-mono text-slate-700">
               {jobPagination.page} / {jobPagination.totalPages}
@@ -674,7 +676,7 @@ export default function AdminPage() {
               disabled={jobPage >= jobPagination.totalPages}
               className="px-3 py-1 bg-slate-100 hover:bg-slate-200 border rounded disabled:opacity-40 font-medium transition-colors"
             >
-              Next →
+              <span className="inline-flex items-center gap-1">Next<ChevronRight className="h-3.5 w-3.5" /></span>
             </button>
           </div>
         </div>
@@ -716,7 +718,7 @@ export default function AdminPage() {
                       >
                         @{acc.handle}
                       </a>
-                      {acc.is_verified && <span className="ml-1 text-blue-500">✓</span>}
+                      {acc.is_verified && <Check className="ml-1 inline h-3.5 w-3.5 text-blue-500" aria-label="Verified" />}
                     </td>
                     <td className="p-3 font-mono text-xs">
                       {acc.followers_count?.toLocaleString() ?? 'NULL'}
@@ -752,7 +754,7 @@ export default function AdminPage() {
                         href={`/admin/accounts/${acc.handle}`}
                         className="px-2 py-1 text-xs bg-slate-100 hover:bg-slate-200 border rounded font-medium"
                       >
-                        View Posts →
+                        <span className="inline-flex items-center gap-1">View Posts<ArrowRight className="h-3 w-3" /></span>
                       </a>
                       <button
                         onClick={() => handleDeleteAccount(acc.id, acc.handle)}
@@ -949,6 +951,14 @@ export default function AdminPage() {
               <div className="font-bold text-slate-900">
                 Predicted Engagement Rate: {(predResult.predicted_engagement_rate * 100).toFixed(3)}%
               </div>
+              {typeof predResult.relative_to_typical === 'number' && (
+                <div className="text-xs text-slate-700">
+                  vs this creator&apos;s typical post:{' '}
+                  {predResult.relative_to_typical >= 0 ? '+' : ''}
+                  {(predResult.relative_to_typical * 100).toFixed(0)}% (typical{' '}
+                  {(predResult.typical_engagement_rate * 100).toFixed(3)}%)
+                </div>
+              )}
               <div className="text-xs text-slate-600">Model Used: {predResult.model_used}</div>
               <div className="text-xs text-slate-600">Note: {predResult.confidence_note}</div>
               {predResult.top_features && (
