@@ -2,3 +2,7 @@ packages:
   - 'apps/*'
 allowBuilds:
   esbuild: true
+# Force patched versions of build-time CSS tooling pinned by next / tailwindcss (pnpm audit)
+overrides:
+  postcss: ^8.5.32
+  postcss-selector-parser: ^6.1.6
