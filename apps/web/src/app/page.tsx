@@ -2,7 +2,6 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
 import {
   ArrowRight,
   ArrowDown,
@@ -20,46 +19,39 @@ import { OrbitalDiagram } from '@/components/landing/OrbitalDiagram';
 interface FeatureCardData {
   title: string;
   description: string;
-  image: string;
-  alt: string;
+  detail: string;
 }
 
 const FEATURE_CARDS: FeatureCardData[] = [
   {
     title: 'AI caption studio',
-    description: 'Find the words your audience actually wants to hear, in your voice.',
-    image: '/images/caption-studio.jpg',
-    alt: 'Editorial writer desk with journal, pen, and coffee',
+    description: 'Shape hooks, captions, and calls to action that sound natural and stay true to your brand voice.',
+    detail: 'TONE / HOOKS / STRUCTURE',
   },
   {
     title: 'Hashtags with purpose',
-    description: 'Move beyond guesswork with tags grounded in audience behavior.',
-    image: '/images/hashtag-strategy.jpg',
-    alt: 'Curated digital workspace and strategy cards',
+    description: 'Build a focused hashtag set around your topic, audience, and format instead of copying a long generic list.',
+    detail: 'RELEVANCE / REACH / NICHE',
   },
   {
     title: 'A smarter schedule',
-    description: 'Show up at the moments your community is ready to listen.',
-    image: '/images/smarter-schedule.jpg',
-    alt: 'Minimalist timepiece and calendar representing timing',
+    description: 'Turn audience activity into a clear publishing rhythm, with timing recommendations for every important moment.',
+    detail: 'TIMING / RHYTHM / CONSISTENCY',
   },
   {
     title: 'Content scoring',
-    description: 'Know what is likely to resonate before you hit publish.',
-    image: '/images/content-scoring.jpg',
-    alt: 'Camera lens aperture with precise focus',
+    description: 'Compare caption, timing, format, and topic signals before publishing so your next post starts with a stronger plan.',
+    detail: 'QUALITY / POTENTIAL / CLARITY',
   },
   {
     title: 'Personalized ideas',
-    description: 'Turn your account’s signals into a clear next best move.',
-    image: '/images/personalized-ideas.jpg',
-    alt: 'Creative studio brainstorming with design notes',
+    description: 'Get focused creative directions based on your account, recent performance, and the people you want to reach next.',
+    detail: 'CONTEXT / IDEAS / NEXT MOVE',
   },
   {
     title: 'Performance insights',
-    description: 'See the patterns behind reach, engagement, and steady growth.',
-    image: '/images/performance-insights.jpg',
-    alt: 'Calm natural growth in soft light representing steady progress',
+    description: 'Read the patterns behind reach and engagement without drowning in dashboards or disconnected numbers.',
+    detail: 'PATTERNS / GROWTH / SIGNALS',
   },
 ];
 
@@ -67,7 +59,7 @@ export default function LandingPage() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   return (
-    <div className="min-h-screen bg-[#fdfcf9] text-[#20372d] flex flex-col font-sans selection:bg-[#b7e9a5] selection:text-[#20372d]">
+    <div className="neo-page min-h-screen bg-[#fdfcf9] text-[#20372d] flex flex-col font-sans selection:bg-[#c9ff4a] selection:text-[#111111]">
       {/* 1. STICKY HEADER */}
       <header className="sticky top-0 z-50 bg-[#fdfcf9]/95 backdrop-blur-md border-b border-[#eceae3] transition-colors">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-[58px] flex items-center justify-between">
@@ -337,61 +329,68 @@ export default function LandingPage() {
         </section>
 
         {/* 5. PLATFORM FEATURE SECTION */}
-        <section id="features" className="py-20 sm:py-28 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
-          <div className="text-center max-w-2xl mx-auto">
-            <span className="font-mono text-xs font-semibold tracking-widest uppercase text-[#687a71] block mb-2">
-              THE WHOLE PICTURE
-            </span>
-            <h2 className="font-serif text-3xl sm:text-4xl lg:text-[42px] font-bold text-[#20352e] tracking-tight leading-tight">
-              Everything you need. Nothing you don’t.
-            </h2>
-            <p className="mt-4 text-base text-[#55655d] leading-relaxed">
-              The best content strategy isn’t louder. It’s more in tune with the people you’re here to reach.
-            </p>
-          </div>
+        <section id="features" className="py-16 sm:py-24 px-4 sm:px-6 lg:px-8">
+          <div className="feature-browser max-w-7xl mx-auto">
+            <div className="feature-browser-bar" aria-hidden="true">
+              <div className="feature-browser-dots">
+                <span />
+                <span />
+                <span />
+              </div>
+              <span className="feature-browser-url">entangledecho.tr / platform</span>
+            </div>
 
-          {/* 6 Equal Cards in 3-Column Desktop Grid */}
-          <div className="mt-16 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8">
+            <div className="feature-browser-canvas">
+              <div className="text-center max-w-2xl mx-auto relative z-10">
+                <span className="feature-kicker block mb-2">
+                  THE WHOLE PICTURE
+                </span>
+                <h2 className="font-serif text-3xl sm:text-4xl lg:text-[42px] font-bold text-[#20352e] tracking-tight leading-tight">
+                  Everything you need. Nothing you don’t.
+                </h2>
+                <p className="feature-intro mt-4 text-base leading-relaxed">
+                  <strong>The best content strategy isn’t louder. It’s more in tune with the people you’re here to reach.</strong>
+                </p>
+              </div>
+
+              <div className="feature-flower" aria-hidden="true">
+                <span>•ᴗ•</span>
+              </div>
+
+              {/* 6 Equal Cards in 3-Column Desktop Grid */}
+              <div className="mt-12 sm:mt-16 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8 relative z-10">
             {FEATURE_CARDS.map((card, idx) => (
               <div
                 key={idx}
-                className="group rounded-2xl bg-white border border-[#e6e4dc] overflow-hidden flex flex-col justify-between transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_12px_36px_rgba(32,55,45,0.06)]"
+                className="feature-card group overflow-hidden flex flex-col justify-between transition-all duration-300"
               >
-                {/* Photographic Image at Top */}
-                <div className="relative h-48 w-full overflow-hidden bg-zinc-100">
-                  <Image
-                    src={card.image}
-                    alt={card.alt}
-                    fill
-                    sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
-                    className="object-cover transition-transform duration-500 group-hover:scale-105"
-                  />
+                <div className="feature-card-stage">
+                  <div className="feature-card-stage-top">
+                    <span>STAGE 0{idx + 1}</span>
+                    <span>READY</span>
+                  </div>
+                  <p>{card.description}</p>
+                  <span className="feature-card-detail">{card.detail}</span>
                 </div>
 
-                {/* Card Body */}
-                <div className="p-6 sm:p-7 flex flex-col justify-between flex-1">
-                  <div>
-                    <h3 className="font-bold text-lg text-[#20352e] group-hover:text-[#285a49] transition-colors">
-                      {card.title}
-                    </h3>
-                    <p className="mt-2 text-sm text-[#55655d] leading-relaxed">
-                      {card.description}
-                    </p>
+                <div className="feature-card-footer">
+                  <div className="feature-card-index">
+                    <span>PLATFORM</span>
+                    <strong>$ 0{idx + 1}</strong>
                   </div>
-
-                  {/* Bottom Action: small up-right-arrow link (no logo/feature icon) */}
-                  <div className="mt-6 pt-4 border-t border-[#f0eee8] flex items-center justify-end">
-                    <Link
-                      href="/sign-up"
-                      aria-label={`Learn more about ${card.title}`}
-                      className="p-1.5 rounded-full text-[#20352e] hover:text-[#285a49] hover:bg-[#eef6eb] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49]"
-                    >
-                      <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
-                    </Link>
-                  </div>
+                  <h3>{card.title}</h3>
+                  <Link
+                    href="/sign-up"
+                    aria-label={`Learn more about ${card.title}`}
+                    className="feature-card-link"
+                  >
+                    <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
+                  </Link>
                 </div>
               </div>
             ))}
+              </div>
+            </div>
           </div>
         </section>
 
@@ -415,9 +414,10 @@ export default function LandingPage() {
                 Find the thread between what you share and what connects.
               </h2>
               <div className="space-y-4 text-base sm:text-lg text-[#55655d] leading-relaxed">
-                <p>
-                  EntangledEcho brings together your content history, audience behavior, and timing signals to make your next move feel a little less like a guess.
-                </p>
+                <div className="flex items-start gap-2.5">
+                  <EntangledLogo markSize={16} markColor="#55655d" className="mt-1 shrink-0" />
+                  <span>Our insights bring together your content history, audience behavior, and timing signals to make your next move feel a little less like a guess.</span>
+                </div>
                 <p>
                   Quantum-inspired optimization helps us explore more possibilities—so you can focus on creating meaningful work, not decoding an algorithm.
                 </p>
@@ -544,7 +544,7 @@ export default function LandingPage() {
               <h2 className="font-serif text-3xl sm:text-5xl font-bold text-white mb-4 tracking-tight leading-tight">
                 Stop guessing. Start growing.
               </h2>
-              <p className="text-zinc-300 text-sm sm:text-base leading-relaxed max-w-xl mx-auto mb-8 font-normal">
+              <p className="font-serif text-white-900 text-sm sm:text-base leading-relaxed max-w-xl mx-auto mb-8">
                 Make smarter content decisions with AI-powered insights and quantum-inspired optimization.
               </p>
               <div className="flex flex-col items-center">
@@ -555,7 +555,6 @@ export default function LandingPage() {
                   Get started today
                 </Link>
                 <span className="text-xs text-zinc-400 mt-4">
-                  No credit card required · Start with your social accounts
                 </span>
               </div>
             </div>
@@ -660,8 +659,9 @@ export default function LandingPage() {
 
           {/* Bottom Row */}
           <div className="mt-12 pt-8 border-t border-[#f0eee8] flex flex-col sm:flex-row items-center justify-between text-xs text-[#788a80] gap-4">
-            <div>
-              © 2025 EntangledEcho. Made for meaningful growth.
+            <div className="flex items-center gap-2">
+              <EntangledLogo markSize={12} markColor="#788a80" />
+              <span>© 2026. Made for meaningful growth.</span>
             </div>
             <div className="flex items-center gap-4 text-[#55655d]">
               <a

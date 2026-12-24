@@ -2,7 +2,6 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { config } from '../config.js';
-import { getSupabaseAdmin } from './supabase.js';
 import { ScrapedPost, ScrapedProfile } from '../scraper/types.js';
 import { writeJsonAtomic, withFileLock } from './atomic-file.js';
 
@@ -13,7 +12,7 @@ export async function persistScrapeData(params: {
   rawCaptures?: Array<{ captureType: string; endpointUrl: string; payload: any }>;
   sessionAuthenticated?: boolean;
 }): Promise<{ accountId: string }> {
-  const { profile, posts = [], rawCaptures = [], jobId, sessionAuthenticated = true } = params;
+  const { profile, posts = [], sessionAuthenticated = true } = params;
 
   // 1. Prepare Account Payload
   const accountPayload = {

@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { config } from '../config.js';
-import { ScrapedPost, ScrapedProfile } from '../scraper/types.js';
+import { ScrapedPost } from '../scraper/types.js';
 
 export interface GraphApiConfig {
   accessToken: string;

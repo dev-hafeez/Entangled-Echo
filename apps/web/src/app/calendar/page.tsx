@@ -1,19 +1,18 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useUser } from '@clerk/nextjs';
 import { api } from '@/lib/api';
 import {
-  Calendar as CalendarIcon,
   ChevronLeft,
   ChevronRight,
   Plus,
   Clock,
-  Sparkles,
+  CalendarClock,
+  Clock3,
   CheckCircle2,
   AlertTriangle,
   XCircle,
-  Send,
   Trash2,
   Layers,
   Video,
@@ -55,9 +54,10 @@ interface RecommendedSlot {
 
 export default function CalendarPage() {
   const { user, isLoaded } = useUser();
-  const userId = user?.id || 'default_user';
+  const userId = user?.id || '';
 
-  const [activeHandle, setActiveHandle] = useState<string>('creator');
+  const [activeHandle, setActiveHandle] = useState<string>('');
+  const sessionVersion = useRef(0);
   const [viewMode, setViewMode] = useState<'week' | 'month'>('week');
   const [currentDate, setCurrentDate] = useState<Date>(new Date());
   const [posts, setPosts] = useState<ScheduledPost[]>([]);
@@ -69,7 +69,6 @@ export default function CalendarPage() {
   // Modals
   const [showScheduleModal, setShowScheduleModal] = useState<boolean>(false);
   const [selectedPost, setSelectedPost] = useState<ScheduledPost | null>(null);
-  const [publishingId, setPublishingId] = useState<string | null>(null);
   const [ticking, setTicking] = useState<boolean>(false);
   const [tickMessage, setTickMessage] = useState<string | null>(null);
 
@@ -85,40 +84,49 @@ export default function CalendarPage() {
   const [formSubmitting, setFormSubmitting] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Load account handle from local storage
+  // Resolve only the account linked to the active Clerk session.
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem(`ee_handle_${userId}`);
-      if (stored) {
-        setActiveHandle(stored);
-        setFormHandle(stored);
-      } else {
-        setActiveHandle('creator');
-        setFormHandle('creator');
+    const version = ++sessionVersion.current;
+    setActiveHandle('');
+    setFormHandle('');
+    setPosts([]);
+    if (!isLoaded || !userId) return () => { sessionVersion.current += 1; };
+
+    api.getUserProfile(userId).then((result) => {
+      if (version !== sessionVersion.current) return;
+      const handle = result?.profile?.handle || '';
+      setActiveHandle(handle);
+      setFormHandle(handle);
+    }).catch(() => {
+      if (version === sessionVersion.current) {
+        setActiveHandle('');
+        setFormHandle('');
       }
-    }
-  }, [userId]);
+    });
+    return () => { sessionVersion.current += 1; };
+  }, [isLoaded, userId]);
 
   // Fetch Scheduled Posts
-  const fetchPosts = async () => {
+  const fetchPosts = async (version = sessionVersion.current) => {
     setLoading(true);
     try {
       const res = await api.getScheduledPosts(userId);
+      if (version !== sessionVersion.current) return;
       if (res?.posts) {
         setPosts(res.posts);
       }
     } catch (err) {
       console.error('Failed to load scheduled posts:', err);
     } finally {
-      setLoading(false);
+      if (version === sessionVersion.current) setLoading(false);
     }
   };
 
   // Fetch Recommended Slots
-  const fetchRecommendedSlots = async (handle: string) => {
+  const fetchRecommendedSlots = async (handle: string, version = sessionVersion.current) => {
     try {
       const res = await api.getRecommendedSlots(handle);
-      if (res?.slots) {
+      if (version === sessionVersion.current && res?.slots) {
         setRecommendedSlots(res.slots);
       }
     } catch (err) {
@@ -128,9 +136,15 @@ export default function CalendarPage() {
 
   useEffect(() => {
     if (!isLoaded) return;
-    fetchPosts();
+    if (!userId) {
+      setPosts([]);
+      setLoading(false);
+      return;
+    }
+    const version = sessionVersion.current;
+    fetchPosts(version);
     if (activeHandle) {
-      fetchRecommendedSlots(activeHandle);
+      fetchRecommendedSlots(activeHandle, version);
     }
   }, [isLoaded, userId, activeHandle]);
 
@@ -299,24 +313,6 @@ export default function CalendarPage() {
     }
   };
 
-  // Immediate Publish Action
-  const handlePublishNow = async (id: string, forceError: boolean = false) => {
-    setPublishingId(id);
-    try {
-      const res = await api.publishPostNow(id, userId, forceError);
-      if (res?.post) {
-        setPosts((prev) => prev.map((p) => (p.id === id ? res.post : p)));
-        if (selectedPost?.id === id) {
-          setSelectedPost(res.post);
-        }
-      }
-    } catch (err: any) {
-      console.error('Publish error:', err);
-    } finally {
-      setPublishingId(null);
-    }
-  };
-
   // Delete Post Action
   const handleDeletePost = async (id: string) => {
     try {
@@ -405,7 +401,7 @@ export default function CalendarPage() {
   };
 
   return (
-    <div className="max-w-[1150px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6 pb-16">
+    <div className="max-w-[1536px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6 pb-16">
       {/* Top Header & Toolbar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#e3e8e1] pb-5">
         <div>
@@ -445,7 +441,7 @@ export default function CalendarPage() {
 
       {tickMessage && (
         <div className="text-xs bg-[#20372d] text-white px-3 py-2 rounded-lg flex items-center justify-between animate-in fade-in">
-          <span>✓ {tickMessage}</span>
+          <span className="inline-flex items-center gap-1.5"><CheckCircle2 className="h-3.5 w-3.5" />{tickMessage}</span>
           <button onClick={() => setTickMessage(null)} className="text-[#cbe2c5] hover:text-white">
             <X className="w-3 h-3" />
           </button>
@@ -453,7 +449,7 @@ export default function CalendarPage() {
       )}
 
       {/* Calendar Navigation Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 bg-white border border-[#e3e8e1] rounded-xl shadow-sm">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 border-2 border-[#151515] bg-[#79d7ff] rounded-none shadow-[4px_4px_0_#151515]">
         <div className="flex items-center gap-2">
           <button
             onClick={prevPeriod}
@@ -486,16 +482,16 @@ export default function CalendarPage() {
           <div className="flex items-center bg-[#f0f4ee] p-0.5 rounded-lg border border-[#e3e8e1] text-xs">
             <button
               onClick={() => setViewMode('week')}
-              className={`px-3 py-1 rounded-md font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49] ${
-                viewMode === 'week' ? 'bg-white text-[#1b3026] shadow-sm' : 'text-[#55635a] hover:text-[#1b3026]'
+              className={`px-3 py-1 rounded-none font-semibold border-2 border-[#151515] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8e75f9] ${
+                viewMode === 'week' ? 'bg-[#c9ff4a] text-[#151515] shadow-[2px_2px_0_#151515]' : 'bg-white text-[#55635a] hover:bg-[#79d7ff] hover:text-[#151515]'
               }`}
             >
               Week View
             </button>
             <button
               onClick={() => setViewMode('month')}
-              className={`px-3 py-1 rounded-md font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49] ${
-                viewMode === 'month' ? 'bg-white text-[#1b3026] shadow-sm' : 'text-[#55635a] hover:text-[#1b3026]'
+              className={`px-3 py-1 rounded-none font-semibold border-2 border-[#151515] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8e75f9] ${
+                viewMode === 'month' ? 'bg-[#f58ac7] text-[#151515] shadow-[2px_2px_0_#151515]' : 'bg-white text-[#55635a] hover:bg-[#f58ac7] hover:text-[#151515]'
               }`}
             >
               Month View
@@ -506,10 +502,10 @@ export default function CalendarPage() {
 
       {/* AI Optimal Posting Slots Banner */}
       {recommendedSlots.length > 0 && (
-        <div className="p-4 rounded-xl border border-[#cbe2c5] bg-[#eef6eb]/50 space-y-2">
+        <div className="p-4 rounded-none border-2 border-[#151515] bg-[#c9ff4a] shadow-[4px_4px_0_#151515] space-y-2">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-[#285a49]" />
+              <CalendarClock className="w-4 h-4 text-[#285a49]" />
               <h3 className="text-xs font-bold text-[#1b3026]">AI-Calibrated Optimal Slots</h3>
               <span className="text-[10px] text-[#285a49] bg-[#eef6eb] border border-[#cbe2c5] font-mono px-1.5 py-0.5 rounded">
                 FR-25 Overlay
@@ -635,7 +631,7 @@ export default function CalendarPage() {
                         className="p-2 border border-dashed border-[#cbe2c5] hover:border-[#285a49] rounded-lg bg-[#eef6eb]/30 hover:bg-[#eef6eb]/70 cursor-pointer transition-colors text-left space-y-1 group"
                       >
                         <div className="flex items-center gap-1 text-[10px] font-bold text-[#285a49]">
-                          <Sparkles className="w-3 h-3 text-[#285a49]" />
+                          <Clock3 className="w-3 h-3 text-[#285a49]" />
                           <span>Optimal Slot ({daySlot.timeFormatted})</span>
                         </div>
                         <p className="text-[10px] text-[#748379] leading-tight">
@@ -976,28 +972,6 @@ export default function CalendarPage() {
                 <span>Delete</span>
               </button>
 
-              <div className="flex items-center gap-2">
-                {selectedPost.status !== 'PUBLISHED' && (
-                  <button
-                    type="button"
-                    disabled={publishingId === selectedPost.id}
-                    onClick={() => handlePublishNow(selectedPost.id)}
-                    className="px-3 py-1.5 text-xs font-semibold text-white bg-[#20372d] border border-[#20372d] hover:bg-white hover:text-[#20372d] hover:border-[#20372d] rounded-lg transition-colors flex items-center gap-1.5 shadow-sm disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49]"
-                  >
-                    {publishingId === selectedPost.id ? (
-                      <>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        <span>Publishing...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Send className="w-3.5 h-3.5" />
-                        <span>Publish Now</span>
-                      </>
-                    )}
-                  </button>
-                )}
-              </div>
             </div>
           </div>
         </div>

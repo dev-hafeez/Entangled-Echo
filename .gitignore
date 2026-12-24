@@ -26,6 +26,7 @@ services/ml/artifacts/*.joblib
 # Playwright & Browser Profiles
 .chromium-profile/
 .chromium-profile.lock
+.instagram-session/
 test-results/
 playwright-report/
 apps/api/scripts/
@@ -43,3 +44,6 @@ pnpm-debug.log*
 # OS files
 .DS_Store
 Thumbs.db
+*.pem
+EntangledEcho-share.zip
+node_modules.zip

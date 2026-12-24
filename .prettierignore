@@ -1,0 +1,17 @@
+node_modules/
+**/node_modules/
+**/.next/
+**/dist/
+**/build/
+**/out/
+storage/
+reports/
+.chromium-profile/
+.instagram-session/
+.pytest_cache/
+**/__pycache__/
+.env*
+*.pem
+EntangledEcho-share.zip
+node_modules.zip
+pnpm-lock.yaml

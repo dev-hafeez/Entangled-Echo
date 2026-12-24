@@ -42,13 +42,14 @@ export class InstagramScraper {
     targetInput: string,
     options?: {
       maxPosts?: number | null;
-      onProgress?: (progress: { found: number; detailed: number; failed: number }) => void;
+      onProgress?: (progress: { found: number; detailed: number; failed: number; stage?: string }) => void;
       onPostScraped?: (post: ScrapedPost, profile: ScrapedProfile, count: number) => Promise<void> | void;
     }
   ): Promise<{ result: ScrapeResult; rawCaptures: RawCaptureRecord[] }> {
     const rawCaptures: RawCaptureRecord[] = [];
     const normalized = normalizeTarget(targetInput);
 
+    options?.onProgress?.({ found: 0, detailed: 0, failed: 0, stage: 'Waiting for browser' });
     const lockAcquired = await this.lock.acquire(30000, 1000);
     if (!lockAcquired) {
       return {
@@ -72,8 +73,10 @@ export class InstagramScraper {
         fs.mkdirSync(this.profileDir, { recursive: true });
       }
 
+      options?.onProgress?.({ found: 0, detailed: 0, failed: 0, stage: 'Launching browser' });
       context = await chromium.launchPersistentContext(this.profileDir, {
         headless: this.headless,
+        timeout: 30000,
         viewport: { width: 1280, height: 800 },
         userAgent:
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -81,6 +84,7 @@ export class InstagramScraper {
           '--no-sandbox',
           '--disable-setuid-sandbox',
           '--disable-dev-shm-usage',
+          '--password-store=basic',
           '--disable-blink-features=AutomationControlled',
         ],
       });
@@ -132,6 +136,7 @@ export class InstagramScraper {
       }
 
       // Check active authentication session before scraping
+      options?.onProgress?.({ found: 0, detailed: 0, failed: 0, stage: 'Checking Instagram session' });
       const authStatus = await this.verifySessionAuthentication(context);
       if (!authStatus.authenticated) {
         return {
@@ -148,8 +153,11 @@ export class InstagramScraper {
       }
 
       const page = await context.newPage();
+      page.setDefaultTimeout(5000);
       let profileNetworkData: any = null;
       const networkPostsMap = new Map<string, any>();
+
+      options?.onProgress?.({ found: 0, detailed: 0, failed: 0, stage: 'Loading profile' });
 
       // Listen to network responses
       page.on('response', async (res) => {
@@ -261,6 +269,7 @@ export class InstagramScraper {
 
       // Extract Profile Data
       const profile = await this.extractProfileData(page, handle, profileNetworkData);
+      options?.onProgress?.({ found: networkPostsMap.size, detailed: 0, failed: 0, stage: 'Scanning profile posts' });
 
       // Determine target post limit: if profile has fewer than 60 posts, scrape exactly that number (or at most 60)
       const requestedMax = options?.maxPosts ?? 60;
@@ -274,7 +283,13 @@ export class InstagramScraper {
       const discoveredShortcodes = await this.scrollAndCollectGrid(
         page,
         effectiveMaxPosts,
-        networkPostsMap
+        networkPostsMap,
+        (found) => options?.onProgress?.({
+          found,
+          detailed: 0,
+          failed: 0,
+          stage: 'Scanning profile posts',
+        })
       );
 
       await page.close();
@@ -284,7 +299,12 @@ export class InstagramScraper {
       let postsFailed = 0;
 
       if (options?.onProgress) {
-        options.onProgress({ found: postsFound, detailed: postsDetailed, failed: postsFailed });
+        options.onProgress({
+          found: postsFound,
+          detailed: postsDetailed,
+          failed: postsFailed,
+          stage: 'Fetching post details',
+        });
       }
 
       // Fetch detail for discovered posts up to effectiveMaxPosts
@@ -328,6 +348,7 @@ export class InstagramScraper {
                 found: postsFound,
                 detailed: postsDetailed,
                 failed: postsFailed,
+                stage: 'Fetching post details',
               });
             }
           }
@@ -432,13 +453,10 @@ export class InstagramScraper {
       // 1. Try Escape key to dismiss standard Instagram modal popups
       await page.keyboard.press('Escape');
 
-      // 2. Click any explicit close buttons inside dialogs
-      const closeButtons = await page.$$(
+      // 2. Click at most one dialog action; stale modal buttons can otherwise stall scraping.
+      await page.locator(
         'div[role="dialog"] [aria-label="Close"], div[role="dialog"] svg[aria-label="Close"], svg[aria-label="Close"], div[role="dialog"] button:has-text("Close"), button:has-text("Not Now"), [role="dialog"] [role="button"]'
-      );
-      for (const btn of closeButtons) {
-        await btn.click().catch(() => {});
-      }
+      ).first().click({ timeout: 1500 }).catch(() => {});
 
       // 3. Remove blocking modal overlays if still attached to the DOM
       await page
@@ -475,42 +493,7 @@ export class InstagramScraper {
         };
       }
 
-      // Lightweight authenticated page load check with retry on transient network errors
-      const checkPage = await context.newPage();
-      try {
-        let ok = false;
-        for (let attempt = 0; attempt < 2; attempt++) {
-          try {
-            await checkPage.goto('https://www.instagram.com/', {
-              waitUntil: 'domcontentloaded',
-              timeout: 15000,
-            });
-            ok = true;
-            break;
-          } catch (netErr: any) {
-            if (attempt === 0) {
-              await new Promise((r) => setTimeout(r, 2000));
-            } else {
-              // If transient network change happens but cookies are valid, proceed
-              if (netErr.message.includes('ERR_NETWORK_CHANGED') || netErr.message.includes('timeout')) {
-                await checkPage.close().catch(() => {});
-                return { authenticated: true, reason: 'Session active (cookie verified)' };
-              }
-              throw netErr;
-            }
-          }
-        }
-        const finalUrl = checkPage.url();
-        if (finalUrl.includes('/accounts/login') || finalUrl.includes('/challenge')) {
-          await checkPage.close();
-          return { authenticated: false, reason: 'Redirected to login or challenge checkpoint' };
-        }
-        await checkPage.close();
-        return { authenticated: true, reason: 'Session active' };
-      } catch (err: any) {
-        await checkPage.close().catch(() => {});
-        return { authenticated: false, reason: `Lightweight verification check failed: ${err.message}` };
-      }
+      return { authenticated: true, reason: 'Session cookies present' };
     } catch (e: any) {
       return { authenticated: false, reason: e.message };
     }
@@ -731,7 +714,8 @@ export class InstagramScraper {
   private async scrollAndCollectGrid(
     page: Page,
     maxPosts: number | null,
-    networkPostsMap: Map<string, any>
+    networkPostsMap: Map<string, any>,
+    onFoundCount?: (found: number) => void
   ): Promise<string[]> {
     const shortcodeSet = new Set<string>();
 
@@ -757,12 +741,14 @@ export class InstagramScraper {
     };
 
     await extractDomShortcodes();
+    onFoundCount?.(shortcodeSet.size);
 
     // If fewer than 12 posts found initially on the page, perform a small scroll to trigger grid hydration
     if (shortcodeSet.size < (maxPosts ? Math.min(12, maxPosts) : 12)) {
       await page.evaluate(() => window.scrollBy(0, 800));
       await page.waitForTimeout(1200);
       await extractDomShortcodes();
+      onFoundCount?.(shortcodeSet.size);
     }
 
     let attemptsWithoutNew = 0;
@@ -788,6 +774,8 @@ export class InstagramScraper {
         await page.mouse.wheel(0, 3000).catch(() => {});
         await page.waitForTimeout(1500);
         await extractDomShortcodes();
+        onFoundCount?.(shortcodeSet.size);
+        onFoundCount?.(shortcodeSet.size);
 
         if (shortcodeSet.size === beforeCount) {
           attemptsWithoutNew++;
@@ -1180,7 +1168,7 @@ export class InstagramScraper {
         }
       }
 
-      // Download images into post-media bucket and store paths
+      // Download images into local storage/post-media and store their paths
       const storagePaths: string[] = [];
       for (let idx = 0; idx < Math.min(mediaUrls.length, 5); idx++) {
         const mUrl = mediaUrls[idx];

@@ -1,4 +1,4 @@
-import { MetricPrecision, ParsedMetric, MetricSource } from './types.js';
+import { ParsedMetric, MetricSource } from './types.js';
 
 /**
  * Parses numeric strings such as "1,234", "1.2M", "45.6K", "0"

@@ -2,6 +2,10 @@
 @tailwind components;
 @tailwind utilities;
 
+html {
+  font-size: 106.25%;
+}
+
 :root {
   --primary: #373E3E;
 }
@@ -10,4 +14,738 @@ body {
   color: #111827;
   background-color: #f9fafb;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+/* Shared Neo-Brutalist product shell */
+.neo-app-shell {
+  --neo-ink: #151515;
+  --neo-paper: #fffdf5;
+  --neo-lime: #c9ff4a;
+  --neo-pink: #f58ac7;
+  --neo-purple: #8e75f9;
+  --neo-blue: #79d7ff;
+  min-height: calc(100vh - 48px);
+  color: var(--neo-ink);
+  background-color: var(--neo-paper);
+  background-image:
+    radial-gradient(ellipse at 8% 0%, rgba(245, 138, 199, .16), transparent 34rem),
+    radial-gradient(ellipse at 92% 8%, rgba(142, 117, 249, .13), transparent 32rem),
+    radial-gradient(ellipse at 50% 100%, rgba(121, 215, 255, .12), transparent 38rem),
+    linear-gradient(to right, rgba(17, 17, 17, .045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(17, 17, 17, .045) 1px, transparent 1px);
+  background-size: auto, auto, auto, 32px 32px, 32px 32px;
+}
+
+.neo-app-shell > div:first-child {
+  background-color: transparent !important;
+}
+
+.neo-app-header {
+  background: linear-gradient(110deg, rgba(255, 240, 246, .98), rgba(255, 253, 245, .97) 48%, rgba(239, 247, 255, .98)) !important;
+  border-bottom: 2px solid rgba(21, 21, 21, .78) !important;
+  box-shadow: 0 6px 20px rgba(21, 21, 21, .08) !important;
+  backdrop-filter: saturate(135%) blur(14px);
+  color: var(--neo-ink);
+  isolation: isolate;
+}
+
+.neo-app-header > div:first-child > a {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  background: var(--neo-lime);
+  border: 2px solid var(--neo-ink);
+  box-shadow: 3px 3px 0 var(--neo-ink);
+}
+
+.neo-app-header nav a {
+  border-radius: 0 !important;
+  font-family: "Courier New", monospace;
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.neo-app-header nav a[aria-current="page"] {
+  color: var(--neo-ink) !important;
+  background: var(--neo-lime) !important;
+  border: 2px solid var(--neo-ink) !important;
+  box-shadow: 2px 2px 0 var(--neo-ink);
+}
+
+.neo-app-header nav a:not([aria-current="page"]):hover {
+  color: var(--neo-ink) !important;
+  background: #f8d3e8 !important;
+}
+
+.neo-app-header button {
+  border-radius: 0 !important;
+  border: 2px solid var(--neo-ink) !important;
+  box-shadow: 3px 3px 0 var(--neo-ink);
+  font-family: "Courier New", monospace;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.neo-app-shell h1,
+.neo-app-shell h2 {
+  color: var(--neo-ink) !important;
+  font-family: Arial, Helvetica, sans-serif;
+  font-weight: 850;
+  letter-spacing: -.03em;
+}
+
+.neo-app-shell svg {
+  flex-shrink: 0;
+}
+
+.neo-app-shell .saved-drafts-page {
+  background-image:
+    linear-gradient(to right, rgba(21, 21, 21, .055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(21, 21, 21, .055) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+.neo-app-shell .saved-drafts-header {
+  border: 2px solid var(--neo-ink);
+  background: #fffdf5;
+  box-shadow: 6px 6px 0 var(--neo-ink);
+  padding: 18px 20px;
+}
+
+.neo-app-shell .saved-drafts-header h1 {
+  text-transform: uppercase;
+}
+
+.neo-app-shell .saved-drafts-header [href="/recommendations"] {
+  background: var(--neo-blue) !important;
+  color: var(--neo-ink) !important;
+}
+
+.neo-app-shell .saved-drafts-message {
+  border: 2px solid var(--neo-ink) !important;
+  border-radius: 0 !important;
+  background: var(--neo-lime) !important;
+  color: var(--neo-ink) !important;
+  box-shadow: 4px 4px 0 var(--neo-ink);
+}
+
+.neo-app-shell .saved-drafts-alert {
+  border: 2px solid var(--neo-ink) !important;
+  border-radius: 0 !important;
+  box-shadow: 4px 4px 0 var(--neo-ink);
+}
+
+.neo-app-shell .saved-drafts-empty {
+  background: #fffdf5 !important;
+}
+
+.neo-app-shell .saved-draft-card {
+  border: 3px solid var(--neo-ink) !important;
+  border-radius: 0 !important;
+  box-shadow: 8px 8px 0 var(--neo-ink) !important;
+}
+
+.neo-app-shell .saved-draft-card:nth-child(odd) {
+  background: #fff0f6 !important;
+}
+
+.neo-app-shell .saved-draft-card:nth-child(even) {
+  background: #eff7ff !important;
+}
+
+.neo-app-shell .saved-draft-card-head {
+  border-bottom: 3px solid var(--neo-ink) !important;
+  background: var(--neo-lime);
+}
+
+.neo-app-shell .saved-draft-card-head [class*="rounded-full"] {
+  border: 2px solid var(--neo-ink) !important;
+  border-radius: 0 !important;
+  background: #fffdf5 !important;
+  color: var(--neo-ink) !important;
+}
+
+.neo-app-shell .saved-draft-actions {
+  border-top: 3px solid var(--neo-ink) !important;
+}
+
+.neo-app-shell div[class*="rounded-2xl"][class*="border"][class*="bg-white"],
+.neo-app-shell div[class*="rounded-xl"][class*="border"][class*="bg-white"],
+.neo-app-shell div[class*="rounded-lg"][class*="border"][class*="bg-white"] {
+  border: 2px solid var(--neo-ink) !important;
+  border-radius: 0 !important;
+  box-shadow: 5px 5px 0 var(--neo-ink) !important;
+}
+
+.neo-app-shell button[class*="bg-[#20372d]"],
+.neo-app-shell a[class*="bg-[#20372d]"] {
+  background-color: var(--neo-purple) !important;
+  border: 2px solid var(--neo-ink) !important;
+  border-radius: 0 !important;
+  box-shadow: 4px 4px 0 var(--neo-ink);
+  color: #ffffff !important;
+  font-weight: 700;
+}
+
+.neo-app-shell button[class*="bg-[#20372d]"]:hover,
+.neo-app-shell a[class*="bg-[#20372d]"]:hover {
+  background-color: #7860e6 !important;
+  transform: translate(2px, 2px);
+  box-shadow: 2px 2px 0 var(--neo-ink);
+}
+
+.neo-app-shell button[class*="bg-[#b7e9a5]"],
+.neo-app-shell button[class*="bg-[#eef6eb]"],
+.neo-app-shell a[class*="bg-[#b7e9a5]"] {
+  border: 2px solid var(--neo-ink) !important;
+  border-radius: 0 !important;
+  box-shadow: 3px 3px 0 var(--neo-ink);
+}
+
+.neo-app-shell button[class*="bg-[#eef6eb]"] {
+  background-color: var(--neo-lime) !important;
+  color: var(--neo-ink) !important;
+}
+
+.neo-app-shell input:not([type="checkbox"]):not([type="radio"]),
+.neo-app-shell select,
+.neo-app-shell textarea {
+  border: 2px solid var(--neo-ink);
+  border-radius: 0;
+  background-color: #ffffff;
+  color: var(--neo-ink);
+}
+
+.neo-app-shell input:focus,
+.neo-app-shell select:focus,
+.neo-app-shell textarea:focus,
+.neo-app-shell button:focus-visible,
+.neo-app-shell a:focus-visible {
+  outline: 3px solid var(--neo-purple);
+  outline-offset: 2px;
+}
+
+.neo-app-shell button,
+.neo-app-shell a {
+  transition: transform .12s ease, box-shadow .12s ease, background-color .12s ease;
+}
+
+.neo-app-shell table {
+  background: #ffffff;
+  border: 2px solid var(--neo-ink);
+}
+
+.neo-app-shell th {
+  background: var(--neo-lime);
+  color: var(--neo-ink);
+  font-family: "Courier New", monospace;
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.neo-app-shell td,
+.neo-app-shell th {
+  border-color: var(--neo-ink) !important;
+}
+
+/* Neo-brutal landing theme */
+.neo-page {
+  --neo-ink: #111111;
+  --neo-paper: #fffdf5;
+  --neo-lime: #c9ff4a;
+  --neo-pink: #f58ac7;
+  --neo-purple: #8e75f9;
+  --neo-blue: #79d7ff;
+  background: var(--neo-paper) !important;
+  color: var(--neo-ink) !important;
+}
+
+.neo-page header.sticky {
+  background: linear-gradient(110deg, rgba(255, 240, 246, .98), rgba(255, 253, 245, .97) 48%, rgba(239, 247, 255, .98)) !important;
+  border-bottom: 2px solid rgba(21, 21, 21, .78) !important;
+  box-shadow: 0 6px 20px rgba(21, 21, 21, .08);
+  backdrop-filter: saturate(135%) blur(14px) !important;
+  isolation: isolate;
+}
+
+.neo-page header nav,
+.neo-page header a,
+.neo-page header button,
+.neo-page main,
+.neo-page footer {
+  color: var(--neo-ink);
+}
+
+.neo-page header nav a,
+.neo-page header nav button {
+  font-family: "Courier New", monospace;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+ .neo-page header [href="/sign-up"] {
+  background: var(--neo-lime) !important;
+  color: var(--neo-ink) !important;
+}
+
+.neo-page header [href="/sign-up"],
+.neo-page main [href="/sign-up"] {
+  border: 2px solid var(--neo-ink) !important;
+  border-radius: 0 !important;
+  box-shadow: 5px 5px 0 var(--neo-ink);
+  text-transform: uppercase;
+  letter-spacing: .02em;
+}
+
+.neo-page header [href="/sign-up"]:hover,
+.neo-page main [href="/sign-up"]:hover {
+  transform: translate(3px, 3px);
+  box-shadow: 2px 2px 0 var(--neo-ink);
+}
+
+.neo-page #home {
+  background-color: var(--neo-paper);
+  background-image:
+    linear-gradient(to right, rgba(17, 17, 17, .09) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(17, 17, 17, .09) 1px, transparent 1px);
+  background-size: 48px 48px;
+  border-bottom: 3px solid var(--neo-ink);
+}
+
+.neo-page #home h1 {
+  color: var(--neo-ink) !important;
+  font-family: Arial, Helvetica, sans-serif;
+  font-weight: 950;
+  letter-spacing: -.055em;
+  text-transform: uppercase;
+  text-shadow: none;
+}
+
+.neo-page #home h1 span {
+  color: var(--neo-ink) !important;
+  background: var(--neo-pink);
+  box-shadow: 5px 5px 0 var(--neo-ink);
+  padding-inline: .08em;
+}
+
+.neo-page #home [aria-label="Product preview tabs"] {
+  border-bottom: 2px solid var(--neo-ink);
+}
+
+.neo-page #home [role="tab"] {
+  border: 2px solid var(--neo-ink) !important;
+  border-radius: 0 !important;
+  box-shadow: 3px 3px 0 var(--neo-ink);
+}
+
+.neo-page #home [role="tab"][aria-selected="true"] {
+  background: var(--neo-lime) !important;
+}
+
+.neo-page [aria-label="Platform trust statement"] {
+  background: var(--neo-lime) !important;
+  border-top: 3px solid var(--neo-ink) !important;
+  border-bottom: 3px solid var(--neo-ink) !important;
+  font-family: "Courier New", monospace;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.neo-page #features {
+  margin-top: 0;
+  background:
+    radial-gradient(circle at 8% 25%, #fff 0 7px, transparent 8px),
+    radial-gradient(circle at 92% 72%, #fff 0 8px, transparent 9px);
+}
+
+.neo-page #features h2,
+.neo-page #how-it-works h2,
+.neo-page footer h4 {
+  font-family: Arial, Helvetica, sans-serif;
+  color: var(--neo-ink) !important;
+  text-transform: uppercase;
+  letter-spacing: -.035em;
+}
+
+.neo-page .feature-browser {
+  border: 3px solid var(--neo-ink);
+  background: var(--neo-paper);
+  box-shadow: 10px 10px 0 var(--neo-ink);
+}
+
+.neo-page .feature-browser-bar {
+  height: 48px;
+  display: flex;
+  align-items: center;
+  position: relative;
+  border-bottom: 3px solid var(--neo-ink);
+  background: #ffcf56;
+}
+
+.neo-page .feature-browser-dots {
+  display: flex;
+  gap: 7px;
+  margin-left: 14px;
+}
+
+.neo-page .feature-browser-dots span {
+  width: 13px;
+  height: 13px;
+  border: 2px solid var(--neo-ink);
+  border-radius: 50%;
+  background: #f58ac7;
+}
+
+.neo-page .feature-browser-dots span:nth-child(2) {
+  background: #79d7ff;
+}
+
+.neo-page .feature-browser-dots span:nth-child(3) {
+  background: #c9ff4a;
+}
+
+.neo-page .feature-browser-url {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: "Courier New", monospace;
+  font-size: 12px;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.neo-page .feature-browser-canvas {
+  position: relative;
+  isolation: isolate;
+  padding: 64px 32px 72px;
+  overflow: hidden;
+  background-color: #ffe35e;
+  background-image:
+    linear-gradient(rgba(21, 21, 21, .10) 2px, transparent 2px),
+    linear-gradient(90deg, rgba(21, 21, 21, .10) 2px, transparent 2px);
+  background-size: 48px 48px;
+}
+
+.neo-page .feature-intro {
+  color: var(--neo-ink);
+  font-family: "Courier New", monospace;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.55;
+}
+
+.neo-page .feature-intro strong {
+  font-weight: 900;
+}
+
+.neo-page .feature-kicker {
+  width: fit-content;
+  margin-inline: auto;
+  border: 2px solid var(--neo-ink);
+  background: #fffdf5;
+  padding: 5px 9px;
+  box-shadow: 3px 3px 0 var(--neo-ink);
+  font-family: "Courier New", monospace;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: .12em;
+}
+
+.neo-page .feature-flower {
+  position: absolute;
+  z-index: 2;
+  right: 38px;
+  top: 120px;
+  width: 86px;
+  height: 86px;
+  display: grid;
+  place-items: center;
+  border: 3px solid var(--neo-ink);
+  border-radius: 50% 45% 52% 48%;
+  background: #fffdf5;
+  box-shadow: 5px 5px 0 var(--neo-ink);
+  font-family: "Courier New", monospace;
+  font-weight: 900;
+  transform: rotate(8deg);
+}
+
+.neo-page .feature-flower::before,
+.neo-page .feature-flower::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -13px 18px;
+  border: 3px solid var(--neo-ink);
+  border-radius: 50%;
+  background: #fffdf5;
+}
+
+.neo-page .feature-flower::after {
+  inset: 18px -13px;
+}
+
+.neo-page #features [class*="grid"] > [class*="group"] {
+  border: 3px solid var(--neo-ink) !important;
+  border-radius: 0 !important;
+  box-shadow: 8px 8px 0 var(--neo-ink);
+  background: #fffdf5;
+}
+
+.neo-page #features [class*="grid"] > [class*="group"]:hover {
+  transform: translate(-3px, -3px);
+  box-shadow: 12px 12px 0 var(--neo-ink);
+}
+
+.neo-page #features [class*="grid"] > [class*="group"]:nth-child(3n+1) {
+  background: #fff0f6;
+}
+
+.neo-page #features [class*="grid"] > [class*="group"]:nth-child(3n+2) {
+  background: #eff7ff;
+}
+
+.neo-page #features [class*="grid"] > [class*="group"]:nth-child(3n+3) {
+  background: #f7ffe8;
+}
+
+.neo-page .feature-card {
+  min-height: 390px;
+  background: #fffdf5 !important;
+}
+
+.neo-page .feature-card-stage {
+  min-height: 230px;
+  display: flex;
+  flex-direction: column;
+  margin: 18px;
+  margin-bottom: 0;
+  padding: 18px;
+  border: 2px solid var(--neo-ink);
+  background: #ffe35e;
+}
+
+.neo-page .feature-card-stage-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 2px solid var(--neo-ink);
+  font-family: "Courier New", monospace;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: .08em;
+}
+
+.neo-page .feature-card-stage p {
+  margin: 22px 0 18px;
+  color: var(--neo-ink);
+  font-family: "Courier New", monospace;
+  font-size: 14px;
+  line-height: 1.55;
+  font-weight: 700;
+}
+
+.neo-page .feature-card-detail {
+  width: fit-content;
+  margin-top: auto;
+  border: 2px solid var(--neo-ink);
+  background: #fffdf5;
+  padding: 5px 7px;
+  font-family: "Courier New", monospace;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: .04em;
+}
+
+.neo-page .feature-card-footer {
+  min-height: 140px;
+  display: grid;
+  grid-template-columns: 96px 1fr auto;
+  align-items: end;
+  gap: 14px;
+  padding: 18px;
+}
+
+.neo-page .feature-card-index {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-family: "Courier New", monospace;
+  font-size: 9px;
+  font-weight: 900;
+}
+
+.neo-page .feature-card-index strong {
+  width: fit-content;
+  border: 2px solid var(--neo-ink);
+  background: #fffdf5;
+  padding: 5px 7px;
+  font-size: 13px;
+  box-shadow: 3px 3px 0 var(--neo-ink);
+}
+
+.neo-page .feature-card-footer h3 {
+  margin: 0;
+  max-width: 180px;
+  justify-self: end;
+  color: var(--neo-ink) !important;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: clamp(22px, 2vw, 34px);
+  line-height: .9;
+  font-weight: 950;
+  letter-spacing: -.04em;
+  text-align: right;
+  text-transform: uppercase;
+}
+
+.neo-page .feature-card-link {
+  width: 34px;
+  height: 34px;
+  display: inline-grid;
+  place-items: center;
+  border: 2px solid var(--neo-ink);
+  background: var(--neo-lime);
+  color: var(--neo-ink);
+  box-shadow: 3px 3px 0 var(--neo-ink);
+}
+
+.neo-page .feature-card-link:hover {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 var(--neo-ink);
+}
+
+@media (max-width: 767px) {
+  .neo-page .feature-browser-url {
+    display: none;
+  }
+
+  .neo-page .feature-browser-canvas {
+    padding: 44px 18px 52px;
+  }
+
+  .neo-page .feature-flower {
+    width: 58px;
+    height: 58px;
+    right: 12px;
+    top: 142px;
+    font-size: 10px;
+  }
+
+  .neo-page .feature-card-footer {
+    grid-template-columns: 82px 1fr 34px;
+    gap: 10px;
+  }
+
+  .neo-page .feature-card-footer h3 {
+    max-width: 150px;
+    font-size: 24px;
+  }
+}
+
+.neo-page #about,
+.neo-page #how-it-works,
+.neo-page section + section {
+  position: relative;
+}
+
+.neo-page #about {
+  border-block: 3px solid var(--neo-ink);
+  background: var(--neo-blue);
+}
+
+.neo-page #how-it-works {
+  border-bottom: 3px solid var(--neo-ink);
+  background:
+    radial-gradient(circle, rgba(17,17,17,.13) 1.5px, transparent 1.5px);
+  background-size: 18px 18px;
+}
+
+.neo-page #how-it-works [class*="rounded-full"] {
+  border: 3px solid var(--neo-ink) !important;
+  border-radius: 0 !important;
+  background: var(--neo-pink) !important;
+  box-shadow: 5px 5px 0 var(--neo-ink);
+}
+
+.neo-page main > section:last-of-type [class*="rounded-3xl"] {
+  border: 3px solid var(--neo-ink);
+  border-radius: 0 !important;
+  box-shadow: 10px 10px 0 var(--neo-pink);
+  background: var(--neo-purple) !important;
+}
+
+.neo-page main > section:last-of-type [href="/sign-up"] {
+  background: var(--neo-lime) !important;
+}
+
+.neo-page footer {
+  border-top: 3px solid var(--neo-ink) !important;
+  background: var(--neo-paper) !important;
+}
+
+.neo-page [role="tab"],
+.neo-page button,
+.neo-page a {
+  transition: transform .12s ease, box-shadow .12s ease, background-color .12s ease;
+}
+
+.neo-page [role="tabpanel"] {
+  border: 3px solid var(--neo-ink);
+  background: white;
+  box-shadow: 8px 8px 0 var(--neo-ink);
+  padding: 18px;
+}
+
+.neo-auth aside {
+  background: #8e75f9 !important;
+  color: #111111 !important;
+  border-right: 3px solid #111111;
+}
+
+.neo-auth aside > div:first-child {
+  background:
+    linear-gradient(to right, rgba(17,17,17,.11) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(17,17,17,.11) 1px, transparent 1px) !important;
+  background-size: 32px 32px !important;
+  opacity: 1 !important;
+}
+
+.neo-auth main {
+  background:
+    linear-gradient(to right, rgba(17,17,17,.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(17,17,17,.055) 1px, transparent 1px),
+    #fffdf5;
+  background-size: 32px 32px;
+}
+
+.neo-clerk-card {
+  border: 2px solid #111111 !important;
+  border-radius: 0 !important;
+  box-shadow: 7px 7px 0 #111111 !important;
+}
+
+.neo-clerk-card button {
+  border-radius: 0 !important;
+}
+
+@media (max-width: 767px) {
+  .neo-page #home h1 {
+    font-size: clamp(2.35rem, 12vw, 4.25rem);
+  }
+
+  .neo-page #features {
+    border-inline: 0;
+  }
+
+  .neo-app-shell div[class*="rounded-2xl"][class*="border"][class*="bg-white"],
+  .neo-app-shell div[class*="rounded-xl"][class*="border"][class*="bg-white"],
+  .neo-app-shell div[class*="rounded-lg"][class*="border"][class*="bg-white"] {
+    box-shadow: 3px 3px 0 var(--neo-ink) !important;
+  }
+
+  .neo-page [role="tabpanel"] {
+    box-shadow: 5px 5px 0 var(--neo-ink);
+  }
 }

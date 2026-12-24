@@ -6,9 +6,12 @@
     "dev:api": "pnpm --filter api dev",
     "dev:web": "pnpm --filter web dev",
     "scrape": "pnpm --filter api scrape",
-    "report:completeness": "pnpm --filter api report:completeness"
+    "report:completeness": "pnpm --filter api report:completeness",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "devDependencies": {
+    "prettier": "^3.10.2",
     "typescript": "^5.4.5"
   }
 }

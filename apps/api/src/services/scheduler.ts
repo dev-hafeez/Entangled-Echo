@@ -3,7 +3,6 @@ import path from 'path';
 import crypto from 'crypto';
 import { config } from '../config.js';
 import { notificationStore } from './notifications.js';
-import { emailProvider } from './email.js';
 import { GraphApiClient } from './graph-api.js';
 import { writeJsonAtomic } from '../lib/atomic-file.js';
 
@@ -29,6 +28,8 @@ export interface ScheduledPost {
   publishedPostId: string | null;
   aiSuggestedSlot?: boolean;
   confidenceScore?: number;
+  recommendation?: Record<string, unknown>;
+  reminderSentAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -119,6 +120,7 @@ export class SchedulerService {
       status?: PostStatus;
       aiSuggestedSlot?: boolean;
       confidenceScore?: number;
+      recommendation?: Record<string, unknown>;
     }
   ): ScheduledPost {
     const now = new Date().toISOString();
@@ -142,6 +144,8 @@ export class SchedulerService {
       publishedPostId: null,
       aiSuggestedSlot: !!params.aiSuggestedSlot,
       confidenceScore: params.confidenceScore || 85,
+      recommendation: params.recommendation,
+      reminderSentAt: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -340,7 +344,7 @@ export class SchedulerService {
     }
 
     // 1. Set to PUBLISHING
-    const publishingPost = this.updatePost(id, userId, { status: 'PUBLISHING' });
+    this.updatePost(id, userId, { status: 'PUBLISHING' });
 
     try {
       // Check for forced error test (e.g. testing FR-27 retry and FR-28 failure alert)
@@ -450,6 +454,17 @@ export class SchedulerService {
           // Check if due and in SCHEDULED state
           if (post.status === 'SCHEDULED' && new Date(post.scheduledTime) <= now) {
             processed++;
+
+            if (!post.reminderSentAt) {
+              await notificationStore.createNotification({
+                userId: post.userId,
+                type: 'reminder',
+                title: 'Scheduled Post Is Due',
+                message: `Your ${post.mediaType} post for @${post.accountHandle} is ready now.`,
+                link: '/calendar',
+              });
+              this.updatePost(post.id, post.userId, { reminderSentAt: now.toISOString() });
+            }
             const result = await this.publishPost(post.id, post.userId, false, now);
             if (result.status === 'PUBLISHED') published++;
             else if (result.status === 'FAILED') failed++;

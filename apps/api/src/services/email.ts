@@ -147,7 +147,6 @@ export function renderWeeklyDigestHtml(params: {
   const {
     handle,
     followersCount,
-    totalPosts,
     totalLikes,
     totalComments,
     avgEngagementRate,

@@ -1,16 +1,16 @@
 import { Router, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
-import { z } from 'zod';
 import { config } from '../config.js';
 import { notificationStore, NotificationType } from '../services/notifications.js';
 import { renderWeeklyDigestHtml } from '../services/email.js';
+import { requireClerkUser } from '../middleware/require-clerk-user.js';
 
 export const notificationsRouter = Router();
 
 // GET /api/notifications?userId=... - List notifications & unread count
-notificationsRouter.get('/', (req: Request, res: Response) => {
-  const userId = (req.query.userId as string) || 'default_user';
+notificationsRouter.get('/', requireClerkUser, (req: Request, res: Response) => {
+  const userId = res.locals.authenticatedUserId as string;
   const notifications = notificationStore.getNotifications(userId);
   const unreadCount = notifications.filter((n) => !n.isRead).length;
 
@@ -22,45 +22,45 @@ notificationsRouter.get('/', (req: Request, res: Response) => {
 });
 
 // PATCH /api/notifications/:id/read - Mark one notification as read
-notificationsRouter.patch('/:id/read', (req: Request, res: Response) => {
+notificationsRouter.patch('/:id/read', requireClerkUser, (req: Request, res: Response) => {
   const { id } = req.params;
-  const userId = (req.body.userId as string) || (req.query.userId as string) || 'default_user';
+  const userId = res.locals.authenticatedUserId as string;
 
   const updated = notificationStore.markAsRead(userId, id);
   return res.json({ success: updated });
 });
 
 // POST /api/notifications/mark-all-read - Mark all as read
-notificationsRouter.post('/mark-all-read', (req: Request, res: Response) => {
-  const userId = (req.body.userId as string) || 'default_user';
+notificationsRouter.post('/mark-all-read', requireClerkUser, (req: Request, res: Response) => {
+  const userId = res.locals.authenticatedUserId as string;
   notificationStore.markAllAsRead(userId);
   return res.json({ success: true });
 });
 
 // GET /api/notifications/preferences?userId=... - Get user preferences (FR-35)
-notificationsRouter.get('/preferences', (req: Request, res: Response) => {
-  const userId = (req.query.userId as string) || 'default_user';
+notificationsRouter.get('/preferences', requireClerkUser, (req: Request, res: Response) => {
+  const userId = res.locals.authenticatedUserId as string;
   const preferences = notificationStore.getPreferences(userId);
   return res.json({ success: true, preferences });
 });
 
 // PUT /api/notifications/preferences - Update preferences (FR-35)
-notificationsRouter.put('/preferences', (req: Request, res: Response) => {
-  const { userId, ...updates } = req.body;
-  const uid = userId || 'default_user';
-  const preferences = notificationStore.updatePreferences(uid, updates);
+notificationsRouter.put('/preferences', requireClerkUser, (req: Request, res: Response) => {
+  const updates = { ...req.body };
+  delete updates.userId;
+  const preferences = notificationStore.updatePreferences(res.locals.authenticatedUserId, updates);
   return res.json({ success: true, preferences });
 });
 
 // POST /api/notifications/create - Emit an in-app alert (FR-33)
-notificationsRouter.post('/create', async (req: Request, res: Response) => {
-  const { userId, type, title, message, link, emailRecipient } = req.body;
+notificationsRouter.post('/create', requireClerkUser, async (req: Request, res: Response) => {
+  const { type, title, message, link, emailRecipient } = req.body;
   if (!title || !message) {
     return res.status(400).json({ error: 'title and message are required' });
   }
 
   const result = await notificationStore.createNotification({
-    userId: userId || 'default_user',
+    userId: res.locals.authenticatedUserId,
     type: (type as NotificationType) || 'ai_insight',
     title,
     message,
@@ -72,13 +72,13 @@ notificationsRouter.post('/create', async (req: Request, res: Response) => {
 });
 
 // POST /api/notifications/digest/trigger - Send weekly email digest (FR-34)
-notificationsRouter.post('/digest/trigger', async (req: Request, res: Response) => {
-  const { userId, handle, email } = req.body;
+notificationsRouter.post('/digest/trigger', requireClerkUser, async (req: Request, res: Response) => {
+  const { handle, email } = req.body;
   if (!handle || !email) {
     return res.status(400).json({ error: 'handle and email are required' });
   }
 
-  const result = await notificationStore.triggerWeeklyDigest(userId || 'default_user', handle, email);
+  const result = await notificationStore.triggerWeeklyDigest(res.locals.authenticatedUserId, handle, email);
   return res.json({
     success: result.success,
     message: result.success ? `Weekly digest successfully sent to <${email}>` : 'Email digest opted out or failed.',

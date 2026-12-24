@@ -1,11 +1,12 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { schedulerService } from '../services/scheduler.js';
+import { requireClerkUser } from '../middleware/require-clerk-user.js';
 
 export const calendarRouter = Router();
+calendarRouter.use(requireClerkUser);
 
 const createPostSchema = z.object({
-  userId: z.string().default('default_user'),
   accountHandle: z.string().min(1, 'accountHandle is required'),
   caption: z.string().default(''),
   hashtags: z.array(z.string()).default([]),
@@ -16,11 +17,12 @@ const createPostSchema = z.object({
   status: z.enum(['DRAFT', 'SCHEDULED']).optional().default('SCHEDULED'),
   aiSuggestedSlot: z.boolean().optional(),
   confidenceScore: z.number().optional(),
+  recommendation: z.record(z.unknown()).optional(),
 });
 
 // GET /api/calendar/posts - List scheduled posts for user/handle
 calendarRouter.get('/posts', (req: Request, res: Response) => {
-  const userId = (req.query.userId as string) || 'default_user';
+  const userId = res.locals.authenticatedUserId as string;
   const handle = req.query.handle as string | undefined;
 
   const posts = schedulerService.listPosts(userId, handle);
@@ -30,7 +32,7 @@ calendarRouter.get('/posts', (req: Request, res: Response) => {
 // GET /api/calendar/posts/:id - Single scheduled post
 calendarRouter.get('/posts/:id', (req: Request, res: Response) => {
   const { id } = req.params;
-  const userId = (req.query.userId as string) || 'default_user';
+  const userId = res.locals.authenticatedUserId as string;
 
   const post = schedulerService.getPost(id, userId);
   if (!post) return res.status(404).json({ error: 'Scheduled post not found' });
@@ -44,14 +46,14 @@ calendarRouter.post('/posts', (req: Request, res: Response) => {
     return res.status(400).json({ error: parse.error.errors[0]?.message || 'Invalid payload' });
   }
 
-  const post = schedulerService.createPost(parse.data.userId, parse.data);
+  const post = schedulerService.createPost(res.locals.authenticatedUserId, parse.data);
   return res.status(201).json({ success: true, post });
 });
 
 // PATCH /api/calendar/posts/:id - Update post content or status
 calendarRouter.patch('/posts/:id', (req: Request, res: Response) => {
   const { id } = req.params;
-  const userId = (req.body.userId as string) || 'default_user';
+  const userId = res.locals.authenticatedUserId as string;
 
   try {
     const post = schedulerService.updatePost(id, userId, req.body);
@@ -64,14 +66,14 @@ calendarRouter.patch('/posts/:id', (req: Request, res: Response) => {
 // PATCH /api/calendar/posts/:id/reschedule - Fast reschedule (for drag-and-drop)
 calendarRouter.patch('/posts/:id/reschedule', (req: Request, res: Response) => {
   const { id } = req.params;
-  const { newScheduledTime, userId } = req.body;
+  const { newScheduledTime } = req.body;
 
   if (!newScheduledTime) {
     return res.status(400).json({ error: 'newScheduledTime is required' });
   }
 
   try {
-    const post = schedulerService.reschedulePost(id, userId || 'default_user', newScheduledTime);
+    const post = schedulerService.reschedulePost(id, res.locals.authenticatedUserId, newScheduledTime);
     return res.json({ success: true, post });
   } catch (err: any) {
     return res.status(400).json({ error: err.message });
@@ -81,7 +83,7 @@ calendarRouter.patch('/posts/:id/reschedule', (req: Request, res: Response) => {
 // POST /api/calendar/posts/:id/publish - Trigger immediate publish
 calendarRouter.post('/posts/:id/publish', async (req: Request, res: Response) => {
   const { id } = req.params;
-  const userId = (req.body.userId as string) || 'default_user';
+  const userId = res.locals.authenticatedUserId as string;
   const forceError = Boolean(req.body.forceError);
 
   try {
@@ -95,7 +97,7 @@ calendarRouter.post('/posts/:id/publish', async (req: Request, res: Response) =>
 // DELETE /api/calendar/posts/:id - Delete or cancel a scheduled post
 calendarRouter.delete('/posts/:id', (req: Request, res: Response) => {
   const { id } = req.params;
-  const userId = (req.query.userId as string) || (req.body.userId as string) || 'default_user';
+  const userId = res.locals.authenticatedUserId as string;
 
   const deleted = schedulerService.deletePost(id, userId);
   if (!deleted) return res.status(404).json({ error: 'Scheduled post not found or already deleted' });

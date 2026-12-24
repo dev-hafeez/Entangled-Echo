@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { BarChart3, Calendar, Sparkles } from 'lucide-react';
+import { BarChart3, Calendar, Lightbulb } from 'lucide-react';
 import { EntangledMark } from './EntangledLogo';
 import { InstagramMark, FacebookMark } from './SocialIcons';
 
@@ -68,7 +68,7 @@ const TAB_DATA: Record<TabId, TabData> = {
   ideas: {
     id: 'ideas',
     tabLabel: 'Ideas',
-    tabIcon: <Sparkles className="w-3.5 h-3.5" />,
+    tabIcon: <Lightbulb className="w-3.5 h-3.5" />,
     eyebrow: 'A STARTING POINT, NOT A SCRIPT',
     heading: 'There’s a story in the small things.',
     description:
@@ -109,11 +109,8 @@ export function HeroProductPreview() {
       {/* Top Status Header */}
       <div className="flex items-center justify-between pb-3.5 border-b border-[#eceae3]">
         <div className="flex items-center gap-2">
-          <div className="w-6 h-6 rounded-md bg-[#20372d] flex items-center justify-center text-[#b7e9a5] shadow-xs">
-            <span className="text-[13px] font-serif italic font-bold leading-none">e</span>
-          </div>
-          <span className="font-semibold text-sm text-[#20372d] tracking-tight">
-            EntangledEcho
+          <span className="font-semibold text-sm text-[#20372d] tracking-tight" aria-label="EntangledEcho">
+            <EntangledMark size={12} color="#20372d" />
           </span>
         </div>
         <div className="flex items-center gap-2">

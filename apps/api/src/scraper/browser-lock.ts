@@ -49,8 +49,8 @@ export class BrowserProfileLock {
           const isAlive = info.pid ? this.isProcessAlive(info.pid) : false;
           const ageMs = Date.now() - (info.timestamp || 0);
 
-          // If holding process died OR lock is older than 5 minutes, it is stale
-          if (!isAlive || ageMs > 5 * 60 * 1000) {
+          // A live scraper may legitimately run longer than five minutes.
+          if (!isAlive) {
             console.log(
               `[lock] Evicting stale lock from PID ${info.pid} (alive=${isAlive}, age=${Math.round(
                 ageMs / 1000

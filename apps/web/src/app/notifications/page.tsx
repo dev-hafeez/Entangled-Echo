@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useUser } from '@clerk/nextjs';
 import Link from 'next/link';
 import { api } from '@/lib/api';
@@ -8,7 +8,8 @@ import {
   Bell,
   Check,
   CheckCheck,
-  Sparkles,
+  Trophy,
+  BarChart3,
   Clock,
   ArrowUpRight,
   ShieldAlert,
@@ -18,7 +19,8 @@ import {
 
 export default function NotificationsPage() {
   const { user, isLoaded } = useUser();
-  const userId = user?.id || 'default_user';
+  const userId = user?.id || '';
+  const sessionVersion = useRef(0);
 
   const [activeTab, setActiveTab] = useState<'alerts' | 'preferences'>('alerts');
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
@@ -39,9 +41,10 @@ export default function NotificationsPage() {
   const [savingPrefs, setSavingPrefs] = useState(false);
   const [prefsSavedMessage, setPrefsSavedMessage] = useState(false);
 
-  const fetchNotifs = async () => {
+  const fetchNotifs = async (version: number) => {
     try {
       const res = await api.getNotifications(userId);
+      if (version !== sessionVersion.current) return;
       if (res?.notifications) {
         setNotifications(res.notifications);
         setUnreadCount(res.unreadCount || 0);
@@ -49,14 +52,14 @@ export default function NotificationsPage() {
     } catch (e) {
       console.error('Error fetching notifications:', e);
     } finally {
-      setLoading(false);
+      if (version === sessionVersion.current) setLoading(false);
     }
   };
 
-  const fetchPreferences = async () => {
+  const fetchPreferences = async (version: number) => {
     try {
       const res = await api.getNotificationPreferences(userId);
-      if (res?.preferences) {
+      if (version === sessionVersion.current && res?.preferences) {
         setPreferences(res.preferences);
       }
     } catch (e) {
@@ -65,9 +68,18 @@ export default function NotificationsPage() {
   };
 
   useEffect(() => {
-    if (!isLoaded) return;
-    fetchNotifs();
-    fetchPreferences();
+    const version = ++sessionVersion.current;
+    setNotifications([]);
+    setUnreadCount(0);
+    if (!isLoaded) return () => { sessionVersion.current += 1; };
+    if (!userId) {
+      setLoading(false);
+      return () => { sessionVersion.current += 1; };
+    }
+    setLoading(true);
+    fetchNotifs(version);
+    fetchPreferences(version);
+    return () => { sessionVersion.current += 1; };
   }, [isLoaded, userId]);
 
   const handleMarkAsRead = async (id: string) => {
@@ -120,15 +132,15 @@ export default function NotificationsPage() {
       case 'reminder':
         return <Clock className="w-4 h-4 text-[#285a49]" />;
       case 'milestone':
-        return <Sparkles className="w-4 h-4 text-[#285a49]" />;
+        return <Trophy className="w-4 h-4 text-[#285a49]" />;
       case 'ai_insight':
       default:
-        return <Sparkles className="w-4 h-4 text-[#285a49]" />;
+        return <BarChart3 className="w-4 h-4 text-[#285a49]" />;
     }
   };
 
   return (
-    <div className="max-w-[1150px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6 pb-16">
+    <div className="max-w-[1536px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6 pb-16">
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#e3e8e1] pb-5">
         <div>
@@ -147,8 +159,8 @@ export default function NotificationsPage() {
             onClick={() => setActiveTab('alerts')}
             className={`px-3 py-1.5 rounded-md transition-colors flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49] ${
               activeTab === 'alerts'
-                ? 'bg-white text-[#1b3026] shadow-sm font-semibold'
-                : 'text-[#55635a] hover:text-[#1b3026]'
+                ? 'bg-[#c9ff4a] text-[#151515] border-2 border-[#151515] shadow-[3px_3px_0_#151515] font-bold'
+                : 'text-[#55635a] border-2 border-transparent hover:border-[#151515] hover:bg-[#79d7ff] hover:text-[#151515]'
             }`}
           >
             <span>Alerts Feed</span>
@@ -160,12 +172,12 @@ export default function NotificationsPage() {
             onClick={() => setActiveTab('preferences')}
             className={`px-3 py-1.5 rounded-md transition-colors flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49] ${
               activeTab === 'preferences'
-                ? 'bg-white text-[#1b3026] shadow-sm font-semibold'
-                : 'text-[#55635a] hover:text-[#1b3026]'
+                ? 'bg-[#f58ac7] text-[#151515] border-2 border-[#151515] shadow-[3px_3px_0_#151515] font-bold'
+                : 'text-[#55635a] border-2 border-transparent hover:border-[#151515] hover:bg-[#f58ac7] hover:text-[#151515]'
             }`}
           >
             <Sliders className="w-3.5 h-3.5" />
-            <span>Preferences (FR-35)</span>
+            <span>Preferences </span>
           </button>
         </div>
       </div>
@@ -179,7 +191,7 @@ export default function NotificationsPage() {
                 onClick={() => setFilter('all')}
                 className={`px-2.5 py-1 rounded-md font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49] ${
                   filter === 'all'
-                    ? 'bg-[#20372d] text-white border border-[#20372d]'
+                    ? 'bg-[#c9ff4a] text-[#151515] border-2 border-[#151515] shadow-[2px_2px_0_#151515]'
                     : 'bg-[#f0f4ee] text-[#55635a] border border-[#e3e8e1] hover:text-[#1b3026]'
                 }`}
               >
@@ -189,7 +201,7 @@ export default function NotificationsPage() {
                 onClick={() => setFilter('unread')}
                 className={`px-2.5 py-1 rounded-md font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#285a49] ${
                   filter === 'unread'
-                    ? 'bg-[#20372d] text-white border border-[#20372d]'
+                    ? 'bg-[#79d7ff] text-[#151515] border-2 border-[#151515] shadow-[2px_2px_0_#151515]'
                     : 'bg-[#f0f4ee] text-[#55635a] border border-[#e3e8e1] hover:text-[#1b3026]'
                 }`}
               >
@@ -287,8 +299,8 @@ export default function NotificationsPage() {
       {activeTab === 'preferences' && (
         <div className="space-y-6">
           {/* In-App Alerts Preferences */}
-          <div className="p-6 rounded-xl border border-[#e3e8e1] bg-white shadow-sm space-y-4">
-            <div className="flex items-center justify-between border-b border-[#e3e8e1] pb-3">
+          <div className="p-6 rounded-none border-2 border-[#151515] bg-[#79d7ff] shadow-[5px_5px_0_#151515] space-y-4">
+            <div className="flex items-center justify-between border-b-2 border-[#151515] pb-3">
               <div>
                 <h3 className="text-sm font-bold text-[#1b3026]">In-App Notification Toggles (FR-35)</h3>
                 <p className="text-xs text-[#55635a]">Control which alerts appear in your bell feed</p>
@@ -332,8 +344,8 @@ export default function NotificationsPage() {
           </div>
 
           {/* Email Digest & Email Alerts (FR-34) */}
-          <div className="p-6 rounded-xl border border-[#e3e8e1] bg-white shadow-sm space-y-4">
-            <div className="border-b border-[#e3e8e1] pb-3">
+          <div className="p-6 rounded-none border-2 border-[#151515] bg-[#f58ac7] shadow-[5px_5px_0_#151515] space-y-4">
+            <div className="border-b-2 border-[#151515] pb-3">
               <h3 className="text-sm font-bold text-[#1b3026]">Email Notifications & Weekly Digest (FR-34)</h3>
               <p className="text-xs text-[#55635a]">Scheduled summaries and urgent alerts delivered to your inbox</p>
             </div>

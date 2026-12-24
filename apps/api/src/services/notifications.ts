@@ -242,7 +242,6 @@ export class NotificationStore {
       } catch {}
     }
 
-    const n = Math.max(postsCount, 1);
     const avgER = followers > 0 ? (((totalLikes + totalComments) / followers) * 100).toFixed(2) : '0.00';
 
     const html = renderWeeklyDigestHtml({
