@@ -14,7 +14,7 @@
 | **FR-03** | Email Verification Enforcement | **Verified** | Clerk automated email verification token delivery; unverified sessions cannot access protected routes. |
 | **FR-04** | Password Reset via Secure Link | **Verified** | Clerk time-limited password reset tokens and email workflow. |
 | **FR-05** | User Profile Management | **Verified** | User profile rendering and account switching in `apps/web/src/app/settings/page.tsx` and header `<UserButton />`. |
-| **FR-06** | Role-Based Access Control (Admin 403) | **Verified** | `scripts/test_admin_auth.ts`: Request to `/api/admin/status` without admin auth returns **HTTP 403 Forbidden**. Invalid credentials return **403**. Valid password returns **200 OK**. |
+| **FR-06** | Role-Based Access Control (Admin 403) | **Verified** | `scripts/test_admin_auth.ts`: no or forged admin session returns **HTTP 403**; a valid HMAC-signed HttpOnly session returns **200**. Users are limited to their linked handles (`apps/api/test/ownership.test.ts`, `docs/SECURITY.md`). |
 | **FR-07** | Social Account Connection (IG & FB) | **Verified on mock only** | `apps/api/src/routes/graph.ts` (`POST /api/graph/connect`). Settings UI at `/settings` manages connected Instagram & Facebook accounts. Live mode requires human Meta Developer app credentials. |
 | **FR-08** | Token Security & Encryption at Rest | **Verified** | `scripts/test_token_encryption.ts`: 5/5 crypto tests passed. AES-256-GCM with 96-bit random IVs and 128-bit auth tags. Ciphertexts differ per call; tampering throws authentication error; saved at rest under `storage/tokens/{handle}.enc.json`. |
 | **FR-09** | Data Extraction & Playwright Scraper | **Verified** | Scraped and stored 5,863 real posts across 1,250 creator accounts in `storage/profiles/` and `storage/posts/`. Canary check verified in `apps/api/src/scraper/canary.ts`. |
@@ -108,8 +108,11 @@
 * **Result**:
   - `GET /api/admin/status` without credentials &rarr; **HTTP 403 Forbidden**.
   - `GET /api/admin/queue` with invalid credentials &rarr; **HTTP 403 Forbidden**.
-  - `GET /api/admin/status` with `x-admin-password: admin123` &rarr; **HTTP 200 OK**.
-  - `GET /api/admin/queue` with `cookie: admin_auth=true` &rarr; **HTTP 200 OK**.
+  - Forged `admin_auth=true` cookie, raw password header, or a badly signed session &rarr; **HTTP 403 Forbidden**.
+  - Expired signed session &rarr; **HTTP 403 Forbidden**.
+  - Valid HMAC-signed `admin_session` cookie &rarr; **HTTP 200 OK** on `/api/admin/status` and `/api/admin/queue`.
+  - Anonymous user routes &rarr; **401**; destructive routes without admin &rarr; **403**.
+  - Per-user handle access (a user cannot read or act on handles they have not linked) is covered by `apps/api/test/ownership.test.ts`. See `docs/SECURITY.md`.
 
 ### FR-31: CSV Export Row Counts
 * **Script**: `scripts/test_csv_export_count.ts`

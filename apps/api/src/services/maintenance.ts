@@ -1,24 +1,28 @@
+import { execFile } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { config } from '../config.js';
 import { readJsonSafe, withFileLock, writeJsonAtomic } from '../lib/atomic-file.js';
 import { localJobQueue } from '../lib/local-queue.js';
-import pino from 'pino';
+import { logger as rootLogger } from '../lib/logger.js';
 
 /**
  * Background upkeep so the models don't go stale:
  *  - weekly re-scrape of the handles listed in AUTO_RESCRAPE_HANDLES (opt-in; off when empty)
+ *  - daily snapshot backup of storage/ and models when BACKUP_DIR is set
  *  - weekly global retrain when there is post data newer than the latest global model
  *    (on by default; AUTO_RETRAIN=false turns it off)
  * Checked once an hour; state lives in storage/maintenance.json.
  */
 
-const logger = pino({ name: 'maintenance' });
+const logger = rootLogger.child({ name: 'maintenance' });
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CHECK_EVERY_MS = 60 * 60 * 1000;
 
 interface MaintenanceState {
+  last_backup_at?: string;
+  last_backup_result?: string;
   last_rescrape_at?: string;
   last_retrain_attempt_at?: string;
   last_retrain_result?: string;
@@ -100,8 +104,24 @@ async function maybeRetrain(state: MaintenanceState, now: number) {
   }
 }
 
+/** Daily snapshot via scripts/backup.sh when BACKUP_DIR is set (see README "Backups"). */
+async function maybeBackup(state: MaintenanceState, now: number) {
+  if (!process.env.BACKUP_DIR) return;
+  if (now - (Date.parse(state.last_backup_at || '') || 0) < intervalDays('BACKUP_EVERY_DAYS', 1) * DAY_MS) return;
+  await updateState({ last_backup_at: new Date(now).toISOString() });
+  const script = path.join(config.projectRoot, 'scripts', 'backup.sh');
+  const result = await new Promise<string>((resolve) => {
+    execFile('bash', [script], { timeout: 60 * 60 * 1000, env: process.env }, (err, stdout, stderr) =>
+      resolve(err ? `failed: ${(stderr || err.message).trim().slice(-300)}` : stdout.trim().split('\n').pop() || 'ok'),
+    );
+  });
+  await updateState({ last_backup_result: result });
+  logger.info({ result }, 'Scheduled backup finished');
+}
+
 export async function runMaintenance(now = Date.now()) {
   const state = readJsonSafe<MaintenanceState>(statePath(), {});
+  await maybeBackup(state, now);
   await maybeRescrape(state, now);
   await maybeRetrain(state, now);
 }

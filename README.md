@@ -7,7 +7,7 @@ EntangledEcho is an AI-driven social media management and optimization platform 
 ## 1. System Architecture
 
 The platform is structured as an integrated monorepo:
-* **Web Frontend** (`apps/web`): Next.js 14 App Router, TypeScript, Tailwind CSS, `@dnd-kit` Drag-and-Drop Calendar, Recharts analytics, Clerk authentication.
+* **Web Frontend** (`apps/web`): Next.js 15 App Router (React 19), TypeScript, Tailwind CSS, `@dnd-kit` Drag-and-Drop Calendar, Recharts analytics, Clerk authentication.
 * **API Service** (`apps/api`): Node.js / Express, Playwright scraper, AES-256-GCM token encryption, 60s background publishing tick, weekly model retrain, local atomic JSON storage with mutual exclusion.
 * **ML / Optimizer Service** (`services/ml`): Python 3.13, FastAPI, LightGBM engagement model on MiniLM caption embeddings, `dimod` / `dwave-samplers` QUBO scheduling.
 
@@ -25,7 +25,18 @@ There is no database or cloud storage. All data lives on disk in `storage/` (git
 | `storage/niches/`, `storage/recommendations/`, `storage/preferences/` | Niche analysis, recommendation cache, feedback weights |
 | `services/ml/artifacts/` | Trained model files (`.joblib`) and the caption-embedding cache |
 
-Back up `storage/` and `services/ml/artifacts/` to keep your data and models.
+### Backups
+
+`scripts/backup.sh` snapshots `storage/` and `services/ml/artifacts/` into `BACKUP_DIR` (default `~/EntangledEcho-backups`). Unchanged files are hard links, so daily snapshots only cost what changed; the newest 14 are kept. When `BACKUP_DIR` is set in `.env`, the API takes a snapshot once a day. Restore with `scripts/backup.sh --restore <snapshot-dir>` while the app is stopped. Point `BACKUP_DIR` at an external drive or a cloud-synced folder to survive a disk failure.
+
+### Data sources
+
+* **Meta Graph API** (recommended for real accounts): the creator logs in with Meta, which proves ownership, gives private insights (reach, saves, shares) and is the only path to live publishing.
+* **Playwright scraper** (research / demo): reads public profile data. It can break whenever Instagram changes its pages and scraping is against Instagram's terms, so use it for the research dataset and demos, not as the product's main data path.
+
+### Logs
+
+The API writes JSON logs to `logs/api.log` (rotated at 20 MB) as well as to the console.
 
 ---
 
@@ -126,6 +137,7 @@ See `.env.example` for the full list. The important ones:
 * Every API route except `/health` and `/api/media/*` (images for `<img>` tags) needs a Clerk session token.
 * Admin actions (deleting accounts, jobs and models, training the global model, queue controls, `/api/admin/*`) need the signed admin session from `/admin`.
 * `/internal/tick` is accepted from the admin session or from this machine only.
+* Users can only use the Instagram handles **linked** to their account (added on the dashboard, max 5, removable in Settings); admins can use any. Live publishing additionally needs a Meta-verified link. Full model: [`docs/SECURITY.md`](docs/SECURITY.md).
 
 ---
 
@@ -137,6 +149,16 @@ Unit tests:
 pnpm --filter api test                 # creator insights, timezones, handle validation, admin session, chat turns
 python -m pytest -q services/ml/tests  # feature row alignment, leave-one-out baselines, model registry
 ```
+
+Browser tests (start the app with `./run.sh` first):
+
+```bash
+pnpm --filter web test:e2e
+```
+
+Public pages always run. The signed-in page tests need a Clerk **development** test user: create one in the Clerk dashboard and add `E2E_CLERK_USER_EMAIL` and `E2E_CLERK_USER_PASSWORD` to `apps/web/.env.local`. Without them those tests are skipped.
+
+How the engagement model works and how good it really is: [`docs/ML_MODEL.md`](docs/ML_MODEL.md).
 
 All claims, requirements, and NFRs are validated by standalone test scripts in `scripts/`:
 

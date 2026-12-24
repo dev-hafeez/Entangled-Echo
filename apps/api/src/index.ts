@@ -2,7 +2,6 @@ import { pathToFileURL } from 'url';
 import path from 'path';
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
-import { pino } from 'pino';
 import { config } from './config.js';
 import { scrapeRouter } from './routes/scrape.js';
 import { jobsRouter } from './routes/jobs.js';
@@ -19,6 +18,7 @@ import { adminRouter } from './routes/admin.js';
 import { visionRouter } from './routes/vision.js';
 import { schedulerService } from './services/scheduler.js';
 import { JobWorker } from './lib/queue.js';
+import { logger } from './lib/logger.js';
 import { startMaintenance } from './services/maintenance.js';
 import {
   adminUnlessRead,
@@ -28,12 +28,6 @@ import {
   requireUser,
 } from './middleware/auth.js';
 
-const logger = pino({
-  transport: {
-    target: 'pino-pretty',
-    options: { colorize: true },
-  },
-});
 
 const app = express();
 

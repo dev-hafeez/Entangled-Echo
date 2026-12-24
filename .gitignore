@@ -47,3 +47,6 @@ Thumbs.db
 *.pem
 EntangledEcho-share.zip
 node_modules.zip
+
+# Runtime logs
+logs/
